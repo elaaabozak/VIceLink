@@ -6,9 +6,9 @@ A free social app for players: talk, share your screen and find people to play w
 
 ## Download
 
-**[VIceLink-Setup.exe](../../releases/latest)** for Windows 10 and 11, 64-bit. It installs for your Windows account only and updates itself.
+**[VIceLink-Setup.exe](https://vimp.fr/Vimp/Download/VIceLink-Setup.exe)** for Windows 10 and 11, 64-bit. It installs for your Windows account only and updates itself.
 
-The setup is not signed: Windows may ask you to confirm. Its SHA-256 is written on each release.
+The setup is not signed: Windows may ask you to confirm. SHA-256 of version 1.4.26: `a2c8351c97f8da12d832dab43d193348288c134975c0dcd31a5e6ddda8a8b9e3`
 
 ## What it does
 
