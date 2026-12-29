@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VIceLink</title>
+<meta name="description" content="Le salon des joueurs : messages, vocal, partage d’écran avec le son, communautés, lobbies et serveurs. Gratuit, sans abonnement, dans le navigateur ou sur Windows.">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<link rel="icon" type="image/png" href="/vl-vicelink.png">
+<link rel="preload" href="/vl-barlow-700.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/vl-barlow-800i.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/theme.js?v=1"></script><link rel="stylesheet" href="/visocial.css?v=67"><link rel="stylesheet" href="/theme.css?v=5"><link rel="stylesheet" href="/vl-pad.css?v=1"><script defer src="/vl-pad.js?v=1"></script><script defer src="/snow.js?v=5"></script><script defer src="/host-guide.js?v=6"></script><script defer src="/visocial.js?v=84"></script>
+</head><body>
+<nav id="accounts" hidden></nav>
+<nav id="tabs" hidden></nav>
+<div id="ambient" aria-hidden="true"></div>
+<header><a id="logo" href="#general" aria-label="VIceLink"><img src="/vl-wordmark.png" width="589" height="200" alt="VIceLink"></a>
+<nav id="pages" aria-label="VIceLink"></nav>
+<div id="mine"><button hidden id="admin" title="Administration">⚙ <span>Admin</span></button>
+<button id="inbox" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M3 6l9 7 9-7"/></svg><span></span><b id="dmCount" class="dmCount" hidden></b></button>
+<button id="manage"><svg data-i="server"></svg><span data-t="Mes serveurs"></span></button><button id="lang">EN</button><button id="options"></button><button id="account"></button><span id="face"></span></div></header>
+<nav id="clubs"></nav>
+<main>
+<aside id="rail" class="neon"><div class="railTitle"><h2 data-t="Salons"></h2><button class="mobile close">×</button></div>
+<label class="search"><svg data-i="search"></svg><input id="filter" type="search" autocomplete="off"></label>
+<nav id="rooms"></nav><div id="self" hidden></div></aside>
+<section id="chat" class="neon">
+<div class="bar"><button id="menu" class="mobile"><svg data-i="menu"></svg></button>
+<div id="intro"><h1></h1><p id="subtitle"></p></div><strong id="topic" hidden></strong><small id="status"></small>
+<div id="shortcuts"></div><button id="alerts" type="button"></button><button id="members"><svg data-i="people"></svg><span id="counter"></span></button></div>
+<div id="screens" hidden></div><div id="feed"><div id="rules-guide" hidden></div><button id="older" hidden data-t="Plus anciens"></button>
+<div id="forum-bar" hidden></div><div id="posts" aria-live="polite"></div></div>
+<div id="voice" hidden><span id="voiceName"></span><span class="spacer"></span><button id="audio-settings">⚙</button><button id="share"></button><button id="mic"></button><button id="sound"></button><button id="leave" class="danger"></button></div>
+<form id="compose"><div id="suggestions" hidden></div><div id="tools"></div><div id="preview" hidden></div><textarea rows="1" maxlength="1800" aria-label="Message"></textarea><button type="submit" class="primary"><span data-t="Envoyer"></span></button></form>
+<button id="action" class="primary" hidden></button>
+</section>
+<aside id="right"><button class="mobile close">×</button>
+<section id="sounds" class="neon"><h2 data-t="Salons vocaux"></h2><div id="voiceRooms"></div></section>
+<section id="people" class="neon"><h2 data-t="Membres"></h2><div id="online"></div>
+<a href="/Vimp/Download/VIceLink-Setup.exe" class="wiki" id="app-link" hidden></a><a href="/legal.html" class="wiki" id="legal"></a></section></aside>
+<div id="shelf" class="neon"><section id="explore" hidden></section></div>
+</main>
+<div id="shade" hidden></div>
+<dialog id="modal"><div class="railTitle"><b id="heading"></b><button id="closeDialog" aria-label="Close">×</button></div><div id="content"></div></dialog>
+<div id="notice" role="alert" hidden></div><div id="ping" role="alert" hidden></div><div id="order-said" aria-live="polite"></div><div id="audio"></div>
+</body></html>
