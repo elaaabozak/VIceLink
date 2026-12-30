@@ -75,6 +75,7 @@ function draw(){
   line(L('Un message ou une image illégale ? Écris à ','An illegal message or picture? Write to '),L(' avec le nom du salon, le pseudo et la raison.',' with the channel, the username and the reason.')),
   el('h2',L('Crédits','Credits')),
   list([L('Carte','Map'),L('fond dessiné par nous. Lieux connus : Menyoo (licence MIT).','background drawn by us. Known places: Menyoo (MIT licence).')],
+   [L('Drapeaux','Flags'),L('flag-icons, Panayiotis Lipiridis et contributeurs (MIT).','flag-icons, Panayiotis Lipiridis and contributors (MIT).')],
    [L('Icônes des succès','Achievement icons'),L('Lorc, Delapouite et d’autres, game-icons.net (CC BY 3.0).','Lorc, Delapouite and others, game-icons.net (CC BY 3.0).')],
    [L('Emojis','Emojis'),L('liste d’Unicode, noms et mots de recherche d’emojibase-data (licence MIT).','list by Unicode, names and search words from emojibase-data (MIT licence).')],
    [L('Micro','Microphone'),L('réduction du bruit RNNoise (licence BSD).','RNNoise noise reduction (BSD licence).')],

@@ -184,6 +184,10 @@ function admin(body){
     const pic=body.ground==null?null:imageData(body.ground,2097152),fresh=body.ground!==undefined||v===null;
     if(fresh)sql("INSERT OR REPLACE INTO config VALUES('home-ground',?)").run(pic?JSON.stringify({mime:pic.mime,data:Buffer.from(pic.bytes).toString('base64')}):'');
     c.homeTheme=v?{base:v.base,accent:v.accent,light:v.light,dim:v.dim,force:v.force,ground:fresh?pic?Date.now():0:c.homeTheme?.ground||0}:null;
+  }else if(op==='homeCard'){
+    // The official community's card, with the same choices as any other (30/12/2026, the user): line, theme, colour, flags.
+    const {about,kind,color,flags=''}=clubFields({role:'admin'},{name:'x x',about:body.about,kind:body.kind,color:body.color,flags:body.flags,public:true,invites:true},null);
+    c.homeCard={about,kind,color,flags:flags.length?flags.split(','):[]};
   }else if(op==='homeName'){
     // The name shown for the official community. Empty: its first one.
     check(plain(body.name??'',40,0)&&!(body.name||'').includes('\n')&&(!body.name?.trim()||body.name.trim().length>1));c.homeName=(body.name||'').trim();
@@ -447,7 +451,7 @@ function panelWrite(user,body){
   if(op==='entry'){
     need('devblog');
     const {id,origin,date,state,title,text,i18n={},suggestion}=body;
-    check(/^(0[1-9]|[12]\d|3[01])\/(0[1-9]|1[0-2])\/20\d\d$/.test(date)&&['ko','test','idea','ok','fix'].includes(state));
+    check(/^(0[1-9]|[12]\d|3[01])\/(0[1-9]|1[0-2])\/20\d\d$/.test(date)&&['ko','test','idea','done','ok','fix'].includes(state));
     check(plain(title,140,1)&&!title.includes('\n')&&plain(text,2000,1));
     check(i18n&&typeof i18n==='object'&&!Array.isArray(i18n));
     const extra={};
@@ -813,6 +817,12 @@ function orderData(o){
   check(o&&typeof o==='object'&&Object.keys(o).every(k=>k==='band'||k==='off'||k==='mute')&&(o.mute===undefined||Array.isArray(o.mute)&&o.mute.length<=300&&o.mute.every(x=>Number.isSafeInteger(x)&&x>=0||typeof x==='string'&&/^[a-z0-9-]{1,48}$/.test(x)))&&(o.off===undefined||Array.isArray(o.off)&&o.off.length<=101&&o.off.every(n=>Number.isSafeInteger(n)&&n>=0))&&Array.isArray(o.band)&&o.band.length<=101&&o.band.every(n=>Number.isSafeInteger(n)&&n>=0));
   return {band:[...new Set(o.band)],...o.off?.length?{off:[...new Set(o.off)]}:{},...o.mute?.length?{mute:[...new Set(o.mute)]}:{}};   // off: those not kept at the top
 }
+// The emojis and the GIFs a person keeps (30/12/2026, suggested by Diphool): only for them, on all their devices.
+function favData(f){
+  const list=(x,most,ok)=>{check(Array.isArray(x)&&x.length<=most&&x.every(v=>typeof v==='string'&&ok(v)));return [...new Set(x)]};
+  check(f&&typeof f==='object');
+  return {emoji:list(f.emoji,100,v=>emojiSet.has(v)||/^\[e:[a-f0-9]{16}:\w{2,24}\]$/.test(v)),gif:list(f.gif,200,v=>/^[A-Za-z0-9]{1,60}$/.test(v))};
+}
 function saveLook(user,body){
   const uid=user.id;
   const {banner,...current}=lookOf(uid),next={...current};
@@ -832,6 +842,7 @@ function saveLook(user,body){
   choose('receipts',v=>typeof v==='boolean');
   choose('points',v=>typeof v==='boolean');
   choose('ui',v=>v&&['vice','ocean','city','coast','sunset','forest','mono','social','dark','own'].includes(v.theme)&&(v.own===undefined||v.own&&['base','accent','light'].every(k=>/^#[0-9a-f]{6}$/.test(v.own[k]))&&Number.isInteger(v.own.dim)&&v.own.dim>=0&&v.own.dim<=90)&&(v.theme!=='own'||!!v.own)&&['normal','compact'].includes(v.density)&&['small','normal','large'].includes(v.size));
+  if(body.favs!==undefined)next.favs=favData(body.favs);
   if(body.order!==undefined)next.order=body.order===null?null:orderData(body.order);
   if(body.ui!==undefined)next.ui={theme:body.ui.theme,density:body.ui.density,size:body.ui.size,...body.ui.own?{own:{base:body.ui.own.base,accent:body.ui.own.accent,light:body.ui.own.light,dim:body.ui.own.dim}}:{}};
   // The picture behind a theme of one's own: seen by its owner alone. `ground`: when it was put, 0 without one.
@@ -842,7 +853,7 @@ function saveLook(user,body){
   if(body.ground!==undefined)sql('UPDATE looks SET groundmime=?,ground=? WHERE uid=?').run(ground?.mime||null,ground?.bytes||null,uid);
   lookCache.delete(uid);looksKept=undefined;
 }
-const homeCard=()=>{const all=homePeople();let online=0;for(const uid of shown.keys())if(all.has(uid))online++;return {name:settings().homeName||'VIceLink',theme:settings().homeTheme||null,members:all.size,online}};
+const homeCard=()=>{const all=homePeople();let online=0;for(const uid of shown.keys())if(all.has(uid))online++;return {name:settings().homeName||'VIceLink',theme:settings().homeTheme||null,...settings().homeCard,members:all.size,online}};
 function homeWrite(user,on){
   check(user.role!=='banned'&&typeof on==='boolean',403);limit('home'+user.id,20,3600000);
   if(on===homePeople().has(user.id))return {};
@@ -870,7 +881,7 @@ const clubs=new Map();
 function clubOf(id){
   let club=clubs.get(id);
   if(!club){
-    const row=sql(`SELECT id,owner,name,about,kind,public,barred,invites,color,code,ts,icon IS NOT NULL AS icon,CASE WHEN banner IS NULL THEN 0 WHEN bannermime GLOB 'video/*' THEN 2 ELSE 1 END AS banner,version,lobby,brief,welcome,theme,last,archived,asked,adult FROM clubs WHERE id=?`).get(id);
+    const row=sql(`SELECT id,owner,name,about,kind,public,barred,invites,color,code,ts,icon IS NOT NULL AS icon,CASE WHEN banner IS NULL THEN 0 WHEN bannermime GLOB 'video/*' THEN 2 ELSE 1 END AS banner,version,lobby,brief,welcome,theme,last,archived,asked,adult,flags FROM clubs WHERE id=?`).get(id);
     if(!row)return null;
     club={...row,rooms:sql('SELECT id,name,cap,lock,grp,only_for,forum,about,emoji,color,slow,perms FROM club_rooms WHERE club=? ORDER BY pos,rowid').all(id).map(({only_for,perms,...r})=>({...r,perms:JSON.parse(perms||'{}'),only:JSON.parse(only_for||'[]'),club:id})),
       groups:sql('SELECT id,name FROM club_groups WHERE club=? ORDER BY pos,id').all(id),
@@ -900,7 +911,7 @@ const clubAbove=(user,club,uid)=>{const target=club.members.get(uid);return club
 const myClubs=user=>user?sql('SELECT club FROM club_members WHERE uid=? ORDER BY ts,club').all(user.id).map(r=>clubOf(r.club)).filter(Boolean):[];
 // Counted again after three seconds at the earliest.
 const clubOnline=club=>{if(!(Date.now()-club.counted<3000)){club.counted=Date.now();club.here=0;for(const uid of club.members.size<shown.size?club.members.keys():shown.keys())if(club.members.has(uid)&&shown.has(uid))club.here++}return club.here};
-const clubCard=(club,user)=>({...club.adult?{adult:true}:{},id:club.id,name:club.name,about:club.about,kind:club.kind,public:!!club.public,color:club.color,icon:!!club.icon,banner:club.banner===2?'video':!!club.banner,version:club.version,
+const clubCard=(club,user)=>({...club.adult?{adult:true}:{},...club.flags?{flags:club.flags.split(',')}:{},id:club.id,name:club.name,about:club.about,kind:club.kind,public:!!club.public,color:club.color,icon:!!club.icon,banner:club.banner===2?'video':!!club.banner,version:club.version,
   members:club.members.size,online:clubOnline(club),joined:!!clubRole(user,club.id)});
 // What a community has planned: from three hours after it began it is over. A voice room that somebody may not see is not named.
 const eventLength=10800000;
@@ -1035,6 +1046,8 @@ function endLobby(club){
   for(const p of [...peers.values()])if(clubIdOf(p.room)===club.id)peers.delete(p.id);
   removeClub(db(),club.id);tellClub(club);presence();
 }
+// The flags a community may show (30/12/2026, the user), three at most: their places in vl-flags.png are in visocial.js. WW: the whole world.
+const clubFlags=new Set('WW EU AD AE AF AG AI AL AM AO AR AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BM BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NG NI NL NO NP NR NZ OM PA PE PF PG PH PK PL PM PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW'.split(' '));
 function clubFields(user,body,old){
   const out={},reserved=/^(vicelink|vimp|vi-?engine|bozak ?gaming)$/i;
   const text=(key,max,min)=>{if(body[key]!==undefined||!old){check(plain(body[key]??'',max,min)&&(key==='about'||!body[key].includes('\n')));out[key]=(body[key]??'').trim()}};
@@ -1047,6 +1060,7 @@ function clubFields(user,body,old){
   if(out.adult??old?.adult)out.lobby=0;
   if(body.kind!==undefined||!old){check(clubKinds.includes(body.kind));out.kind=body.kind}
   if(body.color!==undefined||!old){check(/^#[0-9a-f]{6}$/.test(body.color));out.color=body.color}
+  if(body.flags!==undefined){check(Array.isArray(body.flags)&&body.flags.length<=3&&new Set(body.flags).size===body.flags.length&&body.flags.every(f=>clubFlags.has(f)));out.flags=body.flags.join(',')}
   for(const [key,max] of [['icon',2097152],['banner',2097152]])if(body[key]!==undefined){
     const pic=body[key]===null?null:key==='banner'?pictureOf(user,body[key],max):imageData(body[key],max);out[key]=pic?.bytes||null;out[key+'mime']=pic?.mime||null;
   }
@@ -1065,11 +1079,11 @@ function clubRead(user,params){
   return out;
 }
 function clubList(user,params){
-  const q=(params.get('q')||'').trim().slice(0,40),kind=params.get('kind')||'',from=Number(params.get('from')||0),all=params.get('all')==='1';
-  check((!kind||clubKinds.includes(kind))&&Number.isSafeInteger(from)&&from>=0);
+  const q=(params.get('q')||'').trim().slice(0,40),kind=params.get('kind')||'',flag=params.get('flag')||'',from=Number(params.get('from')||0),all=params.get('all')==='1';
+  check((!kind||clubKinds.includes(kind))&&(!flag||clubFlags.has(flag))&&Number.isSafeInteger(from)&&from>=0);
   check(!all||user?.role==='admin',403);
-  const rows=sql(`SELECT c.id,(SELECT count(*) FROM club_members m WHERE m.club=c.id) AS n FROM clubs c WHERE (c.public=1 AND c.adult=0 AND c.archived=0 OR ?) AND c.brief=0 AND (?='' OR c.kind=?) AND (?='' OR instr(lower(c.name||' '||c.about),lower(?))>0)
-    ORDER BY ${all?'c.asked>0 DESC,':''}${params.get('sort')==='new'?'c.id DESC':'n DESC,c.id'} LIMIT 25 OFFSET ?`).all(Number(all),kind,kind,q,q,from);
+  const rows=sql(`SELECT c.id,(SELECT count(*) FROM club_members m WHERE m.club=c.id) AS n FROM clubs c WHERE (c.public=1 AND c.adult=0 AND c.archived=0 OR ?) AND c.brief=0 AND (?='' OR c.kind=?) AND (?='' OR instr(','||c.flags||',',','||?||',')>0) AND (?='' OR instr(lower(c.name||' '||c.about),lower(?))>0)
+    ORDER BY ${all?'c.asked>0 DESC,':''}${params.get('sort')==='new'?'c.id DESC':'n DESC,c.id'} LIMIT 25 OFFSET ?`).all(Number(all),kind,kind,flag,flag,q,q,from);
   const list=rows.slice(0,24).map(r=>{
     const club=clubOf(r.id),card=clubCard(club,user);
     if(all){
@@ -1079,8 +1093,10 @@ function clubList(user,params){
     return card;
   });
   // Pinned first: the official community, on the first page, unless something else is looked for.
-  const pinned=!from&&!kind&&(!q||'vicelink'.includes(q.toLowerCase()));
-  return {list,more:rows.length>24,...pinned?{home:{...homeCard(),joined:!!user&&inHome(user)}}:{}};
+  const own=settings().homeCard,pinned=!from&&(!kind||kind===own?.kind)&&(!flag||!!own?.flags.includes(flag))&&(!q||'vicelink'.includes(q.toLowerCase()));
+  // The flags that communities of this page really have, for its filter.
+  const flags=from?undefined:[...new Set(sql("SELECT DISTINCT flags FROM clubs WHERE flags<>'' AND public=1 AND adult=0 AND archived=0 AND brief=0").all().flatMap(r=>r.flags.split(',')).concat(own?.flags||[]))];
+  return {list,flags,more:rows.length>24,...pinned?{home:{...homeCard(),joined:!!user&&inHome(user)}}:{}};
 }
 // A reaction with a community's emoji: one that exists, and that is taken back even after it was deleted.
 const ownSmile=({emoji,add})=>{const m=/^\[e:([a-f0-9]{16}):(\w{2,24})\]$/.exec(emoji);return !!m&&(add===false||!!sql('SELECT 1 FROM club_emojis WHERE key=? AND name=? AND sticker=0').get(m[1],m[2]))};
@@ -1096,8 +1112,8 @@ function clubWrite(user,body){
     const f=clubFields(user,body,null),names=Array.isArray(body.rooms)?body.rooms:[];
     limit('clubs'+user.id,6,3600000);
     check(names.length===(body.brief?2:3)&&[...names,body.group,body.mod].every(n=>plain(n,32,1)&&!n.includes('\n')));
-    const id=Number(sql('INSERT INTO clubs(owner,name,about,kind,public,invites,color,code,ts,icon,iconmime,banner,bannermime,lobby,brief,last,adult) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(user.id,f.name,f.about,f.kind,f.public,f.invites,f.color,clubCode(),now,f.icon||null,f.iconmime||null,f.banner||null,f.bannermime||null,f.public?0:f.lobby||0,Number(!!body.brief),now,f.adult||0).lastInsertRowid);
+    const id=Number(sql('INSERT INTO clubs(owner,name,about,kind,public,invites,color,code,ts,icon,iconmime,banner,bannermime,lobby,brief,last,adult,flags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(user.id,f.name,f.about,f.kind,f.public,f.invites,f.color,clubCode(),now,f.icon||null,f.iconmime||null,f.banner||null,f.bannermime||null,f.public?0:f.lobby||0,Number(!!body.brief),now,f.adult||0,f.flags||'').lastInsertRowid);
     sql("INSERT INTO club_members VALUES(?,?,'owner',?)").run(id,user.id,now);
     const group=Number(sql('INSERT INTO club_groups(club,name,pos) VALUES(?,?,0)').run(id,body.group.trim()).lastInsertRowid);
     sql('INSERT INTO club_roles(club,name,color,rights,pos) VALUES(?,?,?,?,0)').run(id,body.mod.trim(),'#2de2ff','["moderate","invite","announce"]');
@@ -1518,6 +1534,7 @@ function db(){
     const roomColumns=conn.prepare('PRAGMA table_info(club_rooms)').all();
     for(const [name,type] of [['forum','INTEGER DEFAULT 0'],['about',"TEXT DEFAULT ''"],['emoji',"TEXT DEFAULT ''"],['color',"TEXT DEFAULT ''"],['slow','INTEGER DEFAULT 0'],['perms',"TEXT DEFAULT '{}'"]])if(!roomColumns.some(c=>c.name===name))conn.exec(`ALTER TABLE club_rooms ADD COLUMN ${name} ${type}`);
     // Who sees a lobby in the list: 0 only who is in it, 1 its owner's friends, 2 everyone.
+    if(!conn.prepare('PRAGMA table_info(clubs)').all().some(c=>c.name==='flags'))conn.exec("ALTER TABLE clubs ADD COLUMN flags TEXT NOT NULL DEFAULT ''");
     if(!conn.prepare('PRAGMA table_info(clubs)').all().some(c=>c.name==='adult'))conn.exec('ALTER TABLE clubs ADD COLUMN adult INTEGER NOT NULL DEFAULT 0');
     if(!conn.prepare('PRAGMA table_info(clubs)').all().some(c=>c.name==='lobby'))conn.exec('ALTER TABLE clubs ADD COLUMN lobby INTEGER DEFAULT 0');
     if(!conn.prepare('PRAGMA table_info(looks)').all().some(c=>c.name==='ground'))conn.exec('ALTER TABLE looks ADD COLUMN groundmime TEXT;ALTER TABLE looks ADD COLUMN ground BLOB');
@@ -1542,6 +1559,8 @@ function db(){
     // The accounts made before the official community could be left are in it. New ones choose.
     if(first)conn.exec("INSERT OR IGNORE INTO home_members SELECT id,0 FROM users WHERE role!='banned'");
     conn.exec('CREATE INDEX IF NOT EXISTS threads ON posts(room,topic,id)');
+    // The suggestion of Diphool, done with VIceLink 1.4.31 (30/12/2026, the user).
+    conn.prepare("UPDATE devblog SET state='done',title=?,body=?,i18n=?,ts=? WHERE state='idea' AND title=?").run('GIF et emojis favoris','Garde tes GIF et tes emojis en favoris avec l’étoile. Ils suivent ton compte sur tous tes appareils.',"{\"en\": [\"Favourite GIFs and emojis\", \"Keep your GIFs and emojis as favourites with the star. They follow your account on all your devices.\"], \"de\": [\"GIFs und Emojis als Favoriten\", \"Behalte GIFs und Emojis mit dem Stern als Favoriten. Sie folgen deinem Konto auf allen Geräten.\"], \"es\": [\"GIF y emojis favoritos\", \"Guarda tus GIF y emojis en favoritos con la estrella. Siguen a tu cuenta en todos tus dispositivos.\"], \"it\": [\"GIF ed emoji preferite\", \"Salva GIF ed emoji tra i preferiti con la stella. Seguono il tuo account su tutti i dispositivi.\"], \"ru\": [\"Избранные GIF и эмодзи\", \"Добавляй GIF и эмодзи в избранное звездой. Они доступны в твоём аккаунте на всех устройствах.\"]}",Date.now(),'Gif\\emoji favori');
     // The first version of the order kept the channels of each person: that order belongs to the place now.
     conn.exec("UPDATE looks SET data=json_remove(data,'$.order.at') WHERE json_type(data,'$.order.at') IS NOT NULL");
     cleanPictures(conn);
@@ -1894,7 +1913,8 @@ function iceServers(){
   const urls=value=>value.split(',').map(s=>s.trim()).filter(Boolean);
   const ice=[{urls:urls(process.env.VISOCIAL_STUN||'stun:stun.l.google.com:19302,stun:stun.cloudflare.com:3478')}];
   if(relay){
-    const username=Math.floor(Date.now()/1000+3600)+':'+token().slice(0,8);
+    // A whole day: the relay asks for this key again all along a call, and after an hour it cut the people it carries (30/12).
+    const username=Math.floor(Date.now()/1000+86400)+':'+token().slice(0,8);
     ice.push({urls:urls(relay.urls),username,credential:createHmac('sha1',relay.secret).update(username).digest('base64')});
   }
   return ice;
@@ -2144,7 +2164,7 @@ export async function visocial(req,res,path){
     }else check(!['state','messages','events','clubs'].includes(action)||!barred([markOf('i',ip)]),403);
     if(user&&!get)after=()=>traceOf(user,action,body);
     // A visitor only looks. What stays possible: their own session and password, read marks, joining a game server.
-    check(get||!viewer(user)||['logout','password','devices','erase','seen','leave','away','ticket','stats','playkey','gaming','order'].includes(action),403);
+    check(get||!viewer(user)||['logout','password','devices','erase','seen','leave','away','ticket','stats','playkey','gaming','order','favs'].includes(action),403);
     if(get&&action==='scores'){
       const names=new URL(req.url,'http://localhost').searchParams.getAll('name').slice(0,60),scores={};
       for(const name of new Set(names)){const row=sql('SELECT id,name FROM users WHERE name=?').get(name);if(row&&lookOf(row.id).points!==false)scores[row.name]=scoreOf(row.id)}
@@ -2243,10 +2263,10 @@ export async function visocial(req,res,path){
       const rooms=settings().rooms.filter(r=>r.cap&&allowed(null,r.id)).map(({id,name,cap})=>({
         id,name,cap,count:voice.filter(p=>p.room===id).length
       }));
-      return send({online:online.length,rooms});
+      return send({online:online.length,playing:[...playing.keys()].filter(id=>playOf(id)==='vimp').length,rooms});
     }
     if(get&&action==='site')return send(publicSite(user));
-    if(get&&action==='state')return send({...user?{worth:Object.fromEntries(achievements(user.id,false).map(a=>[a.id,a.points]))}:{},...user?.role==='admin'?{welcome:settings().welcome||null,mapWaiting:mapWaiting(),clubsAsked:clubsAsked()}:{},snow:siteData().snow,theme:false,mods:user?modNews(user):null,friends:user?friendList(user.id):[],looks:allLooks(),panel:opensPanel(user)?panelRights(user):[],unread:user?unread(user):[],members:user?sql("SELECT name,role,EXISTS(SELECT 1 FROM home_members WHERE uid=id) AS home FROM users WHERE role!='banned' ORDER BY name COLLATE NOCASE").all():[],giphy:giphyKey,reactions,user:user?{...user,dm:lookOf(user.id).dm,invisible:lookOf(user.id).invisible,play:lookOf(user.id).play!==false,receipts:lookOf(user.id).receipts!==false,points:lookOf(user.id).points!==false,busy:!!lookOf(user.id).busy,stats:lookOf(user.id).stats!==false,ground:lookOf(user.id).ground||0,ui:lookOf(user.id).ui,order:lookOf(user.id).order||null}:null,...view(user),...roster(user)});
+    if(get&&action==='state')return send({...user?{worth:Object.fromEntries(achievements(user.id,false).map(a=>[a.id,a.points]))}:{},...user?.role==='admin'?{welcome:settings().welcome||null,mapWaiting:mapWaiting(),clubsAsked:clubsAsked()}:{},snow:siteData().snow,theme:false,mods:user?modNews(user):null,friends:user?friendList(user.id):[],looks:allLooks(),panel:opensPanel(user)?panelRights(user):[],unread:user?unread(user):[],members:user?sql("SELECT name,role,EXISTS(SELECT 1 FROM home_members WHERE uid=id) AS home FROM users WHERE role!='banned' ORDER BY name COLLATE NOCASE").all():[],giphy:giphyKey,reactions,user:user?{...user,dm:lookOf(user.id).dm,invisible:lookOf(user.id).invisible,play:lookOf(user.id).play!==false,receipts:lookOf(user.id).receipts!==false,points:lookOf(user.id).points!==false,busy:!!lookOf(user.id).busy,stats:lookOf(user.id).stats!==false,ground:lookOf(user.id).ground||0,ui:lookOf(user.id).ui,order:lookOf(user.id).order||null,favs:lookOf(user.id).favs||null}:null,...view(user),...roster(user)});
     if(get&&action==='messages'){
       const params=new URL(req.url,'http://localhost').searchParams,room=params.get('room');
       check(sees(user,room)&&!roomFor(room).cap,403);
@@ -2318,6 +2338,11 @@ export async function visocial(req,res,path){
     if(action==='map'){
       if(get){res.setHeader('Cache-Control','private, no-store');limit('map'+user.id,60);return send(mapList(user))}
       return send(mapWrite(user,body));
+    }
+    if(!get&&action==='favs'){
+      limit('favs'+user.id,120);saveLook(user,{favs:body.favs});
+      const favs=lookOf(user.id).favs;for(const s of streams)if(s.user.id===user.id)emit(s,'favs',{favs});
+      return send({});
     }
     if(!get&&action==='order'){
       limit('order'+user.id,60);saveLook(user,{order:body.order});
@@ -2528,7 +2553,7 @@ export async function visocial(req,res,path){
       if(!get){limit('admin'+user.id,60);
         const about=body.op==='assign'?sql('SELECT name FROM users WHERE id=?').get(body.id??0)?.name+' · '+body.role:body.name||body.id;
         admin(body);
-        note(user,{assign:'Rôle attribué',role:'Rôle enregistré',dropRole:'Rôle supprimé',room:'Salon enregistré',dropRoom:'Salon supprimé',zone:'Catégorie renommée',homeName:'Communauté renommée',welcome:'Accueil réglé',homeTheme:'Thème réglé'}[body.op]||'Réglage enregistré',body.op==='zone'?body.from+' → '+body.to:about??'');
+        note(user,{assign:'Rôle attribué',role:'Rôle enregistré',dropRole:'Rôle supprimé',room:'Salon enregistré',dropRoom:'Salon supprimé',zone:'Catégorie renommée',homeName:'Communauté renommée',homeCard:'Carte de VIceLink réglée',welcome:'Accueil réglé',homeTheme:'Thème réglé'}[body.op]||'Réglage enregistré',body.op==='zone'?body.from+' → '+body.to:about??'');
         return send({})}
       const search=new URL(req.url,'http://localhost').searchParams.get('q')||'';
       const hosts=hostRows();

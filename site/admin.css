@@ -48,7 +48,7 @@ input[readonly]{color:var(--dim)}
 .tools button{padding:6px 11px;font-size:14px}
 .tools select{width:auto;padding:6px 9px;font-size:14px}
 .state{font-weight:600}
-.state.test{color:#ffd166}.state.idea{color:#8cdcff}.state.ok,.state.fix{color:#5ff0ac}.state.ko{color:#ff8fb0}
+.state.test{color:#ffd166}.state.idea{color:#8cdcff}.state.ok,.state.fix,.state.done{color:#5ff0ac}.state.ko{color:#ff8fb0}
 .state option{color:var(--ink)}
 .tag{color:var(--dim);padding:8px 0}
 .empty,.hint{color:var(--dim)}

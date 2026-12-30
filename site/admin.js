@@ -107,7 +107,7 @@ function translations(make,filled){
 }
 
 // --- Devblog -------------------------------------------------------------------------------------
-const states=[['test',L('À tester','To test')],['idea','Suggestion'],['ok',L('Fonctionne','Works')],['ko',L('Ne fonctionne pas','Does not work')],['fix',L('Résolu','Fixed')]];
+const states=[['test',L('À tester','To test')],['idea','Suggestion'],['done',L('Suggestion appliquée','Suggestion applied')],['ok',L('Fonctionne','Works')],['ko',L('Ne fonctionne pas','Does not work')],['fix',L('Résolu','Fixed')]];
 const dateKey=d=>d.split('/').reverse().join('');
 const today=()=>new Date().toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit',year:'numeric'});
 async function blogBase(){

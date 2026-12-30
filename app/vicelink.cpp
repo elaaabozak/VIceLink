@@ -317,11 +317,24 @@ static std::wstring Mods(){
     dir+=L"\\Content";
     return vi_mods::There(dir+L"\\App\\VIEngine.exe")?dir+L"\\mods":L"";
 }
+#include "ports.inc"
+// Another program's folder follows VIceLink's own copy, and the page knows that saves are not for it (no "s"), and that it can be changed ("m").
+static std::wstring ModsSay(){
+    const std::wstring own=Mods();if(!own.empty())return vi_mods::Say(own);
+    if(ports::Folder().empty())return L"MODS\t0\t0rm";
+    std::wstring s=vi_mods::Say(ports::Library());const std::wstring head=L"MODS\t1\t";size_t end=s.find(L'\t',head.size());
+    return head+L"0rm"+(end==std::wstring::npos?L"":s.substr(end));
+}
 static void ModOrder(const std::wstring& s){
     std::vector<std::wstring> p;for(size_t a=0;a<=s.size()&&p.size()<8;){size_t b=s.find(L'\t',a);if(b==std::wstring::npos)b=s.size();p.push_back(s.substr(a,b-a));a=b+1;}
-    const std::wstring mods=Mods(),said=vi_mods::Order(p,mods,gWnd,WM_MOD);
+    if(p.size()==1){Tell(ModsSay());return;}
+    if(p.size()==2&&p[1]==L"folder"){PostMessageW(gWnd,WM_RUNNER,2,0);return;}
+    const std::wstring own=Mods(),folder=own.empty()?ports::Folder():L"";
+    if(!folder.empty()&&p.size()==2&&p[1]==L"open"){ShellExecuteW(gWnd,L"explore",folder.c_str(),nullptr,nullptr,SW_SHOWNORMAL);return;}
+    if(!folder.empty())CreateDirectoryW(ports::Library().c_str(),nullptr);
+    const std::wstring said=vi_mods::Order(p,!own.empty()?own:folder.empty()?L"":ports::Library(),gWnd,WM_MOD);
     if(!said.empty())Tell(said);
-    if(Starts(said,L"MODSET\t"))Tell(vi_mods::Say(mods));
+    if(Starts(said,L"MODSET\t")){ports::Follow(folder);Tell(ModsSay());}
 }
 // WEB <what> <tab> ... from the page.
 static void SiteOrder(const std::wstring& s){
@@ -399,7 +412,10 @@ static void Waiting(){
 }
 static bool Splash(bool take);
 // `opened`: by somebody, from the desktop or the tray. The splash comes first when the window was away for long.
+static void OverlayEnd();
+static bool OverlayOn();
 static void Show(bool opened=false){
+    OverlayEnd();
     if(opened&&gTest.empty()&&!IsWindowVisible(gWnd)&&!gCall&&(!gLooked||GetTickCount64()-gLooked>6*3600*1000ull)&&Splash(false)){gQuit=true;DestroyWindow(gWnd);return;}
     ShowWindow(gWnd,IsIconic(gWnd)?SW_RESTORE:SW_SHOW);SetForegroundWindow(gWnd);Fit();Focus();
 }
@@ -489,7 +505,10 @@ static void ToggleAutoStart(){
 }
 // Closing the window keeps VIceLink near the clock, unless the person chose otherwise in the options of the page.
 static bool Stay(){DWORD v=1,n=sizeof v;RegGetValueW(HKEY_CURRENT_USER,kSaved,L"Stay",RRF_RT_REG_DWORD,nullptr,&v,&n);return v!=0;}
-static void TellSettings(){Tell(std::wstring(L"SETTINGS\t")+(AutoStart()?L"1\t":L"0\t")+(Stay()?L"1\t":L"0\t")+VL_WIDE);}
+#include "overlay.inc"
+static void OverlayEnd(){over::Close(false);}
+static bool OverlayOn(){return over::open;}
+static void TellSettings(){Tell(std::wstring(L"SETTINGS\t")+(AutoStart()?L"1\t":L"0\t")+(Stay()?L"1\t":L"0\t")+VL_WIDE+(over::Allowed()?L"\t1":L"\t0"));}
 // Keys chosen in the page (1 microphone, 2 sound, 3 leave). Windows keeps them for VIceLink only while a call runs.
 // The sound for the call: "list", "stop", "start<tab>0" (all but VIceLink), "start<tab>PROCESS", "start<tab>window:HANDLE".
 static void SoundOrder(const std::wstring& s){
@@ -662,6 +681,7 @@ static DWORD WINAPI Watch(void*){
 }
 static void SavePlace(){
     if(!gTest.empty())return;
+    over::Close(false);
     WINDOWPLACEMENT w{sizeof w};if(gFull)w=gBefore;
     if(gFull||GetWindowPlacement(gWnd,&w))RegSetKeyValueW(HKEY_CURRENT_USER,kSaved,L"Window",REG_BINARY,&w,sizeof w);
 }
@@ -749,6 +769,8 @@ static HRESULT Ready(HRESULT hr,ICoreWebView2Controller* c){
             if(Starts(s,L"HOTKEY\t"))Hotkey(s);
             if(Starts(s,L"WEB\t"))SiteOrder(s);
             if(s==L"RUNNERS")Tell(runner::List());
+            if(s==L"RUNNER\tfind"){static ULONGLONG when=0;if(!when||GetTickCount64()-when>20000){when=GetTickCount64();CloseHandle(CreateThread(nullptr,0,runner::Find,gWnd,0,nullptr));}else Tell(L"RUNNERSFOUND");}
+            if(s==L"OPTION\toverlay\t1"||s==L"OPTION\toverlay\t0"){DWORD v=s.back()==L'1';RegSetKeyValueW(HKEY_CURRENT_USER,kSaved,L"Overlay",REG_DWORD,&v,sizeof v);over::Look();TellSettings();}
             if(s==L"RUNNER\tpick")PostMessageW(gWnd,WM_RUNNER,0,0);
             if(s==L"RUNNER\tplay")Tell(runner::Play()?L"PLAYING\t1":L"PLAYING\t0");
             if(Starts(s,L"RUNNER\tuse\t")){const auto id=s.substr(11);if(!runner::Path(id).empty())runner::Keep(L"Runner",id);Tell(runner::List());}
@@ -756,7 +778,7 @@ static HRESULT Ready(HRESULT hr,ICoreWebView2Controller* c){
             int n=0;if(swscanf(s.c_str(),L"BADGE\t%d",&n)==1&&n>=-1&&n<=99&&n!=gWaiting){gWaiting=n;Waiting();}
             return S_OK;}),&t);
     gPage->add_ContainsFullScreenElementChanged(Make<ICoreWebView2ContainsFullScreenElementChangedEventHandler,ICoreWebView2*,IUnknown*>(
-        [](ICoreWebView2* w,IUnknown*)->HRESULT{BOOL on=FALSE;w->get_ContainsFullScreenElement(&on);gCover=on;Full(on);Fit();return S_OK;}),&t);
+        [](ICoreWebView2* w,IUnknown*)->HRESULT{BOOL on=FALSE;w->get_ContainsFullScreenElement(&on);gCover=on;if(!OverlayOn())Full(on);Fit();return S_OK;}),&t);
     gPage->add_DocumentTitleChanged(Make<ICoreWebView2DocumentTitleChangedEventHandler,ICoreWebView2*,IUnknown*>(
         [](ICoreWebView2* w,IUnknown*)->HRESULT{
             LPWSTR p=nullptr;w->get_DocumentTitle(&p);std::wstring s=Take(p);
@@ -839,11 +861,13 @@ static LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b){
     case WM_SETFOCUS:Focus();return 0;
     case WM_GETMINMAXINFO:((MINMAXINFO*)b)->ptMinTrackSize={420,480};return 0;
     case WM_DPICHANGED:{RECT* r=(RECT*)b;SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);return 0;}
-    case WM_TIMER:if(a==6){SeeGames();return 0;}if(a==5){KillTimer(w,5);gPage->ExecuteScript(L"chrome.webview.postMessage('KEEP\\troom-essai\\t[\"\u00e9t\u00e9\"]')",nullptr);return 0;}if(a==3){KillTimer(w,3);Trial();return 0;}if(a==4){gQuit=true;DestroyWindow(w);return 0;}if(gPage)gPage->Navigate(kHome);return 0;
+    case WM_ACTIVATE:if(LOWORD(a)==WA_INACTIVE&&over::open)PostMessageW(w,WM_APP+9,0,0);break;
+    case WM_APP+9:if(over::open&&GetForegroundWindow()==over::game)over::Close(false);return 0;
+    case WM_TIMER:if(a==8){over::Look();return 0;}if(a==6){SeeGames();return 0;}if(a==5){KillTimer(w,5);gPage->ExecuteScript(L"chrome.webview.postMessage('KEEP\\troom-essai\\t[\"\u00e9t\u00e9\"]')",nullptr);return 0;}if(a==3){KillTimer(w,3);Trial();return 0;}if(a==4){gQuit=true;DestroyWindow(w);return 0;}if(gPage)gPage->Navigate(kHome);return 0;
     case WM_SOUND:{std::wstring* t=(std::wstring*)b;Tell(*t);delete t;return 0;}
     case WM_APP+2:NoRuntime();return 0;
-    case WM_MOD:{std::wstring* t=(std::wstring*)b;Tell(*t);if(t->size()<3||t->back()>L'9')Tell(vi_mods::Say(Mods()));delete t;return 0;}
-    case WM_RUNNER:runner::Pick(w);Tell(runner::List());return 0;
+    case WM_MOD:{std::wstring* t=(std::wstring*)b;Tell(*t);if(t->size()<3||t->back()>L'9'){if(Mods().empty())ports::Follow(ports::Folder());Tell(ModsSay());}delete t;return 0;}
+    case WM_RUNNER:if(a==2){Tell(ports::Pick(w)?L"MODSET\tfolder":L"MODSET\tnofolder");Tell(ModsSay());return 0;}if(!a)runner::Pick(w);Tell(runner::List());if(a)Tell(L"RUNNERSFOUND");return 0;
     // An invitation opened while VIceLink runs: the other copy hands its code over.
     case WM_COPYDATA:{
         const auto* d=(const COPYDATASTRUCT*)b;if(!d||d->dwData!=0x564C4956||d->cbData!=20||!d->lpData)return FALSE;
@@ -855,8 +879,9 @@ static LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b){
         {std::wstring* v=(std::wstring*)b;if(gFound!=*v){gFound=*v;Tell(L"UPDATE\t"+gFound);
         Toast(L"TOAST\tupdate\t"+std::wstring(T(L"VIceLink update",L"Mise à jour VIceLink"))+L"\t"+T(L"Version ",L"La version ")+gFound+T(L" is here. Click to update.",L" est là. Clique pour mettre à jour."));}delete v;}return 0;
     case WM_TRAY:if(LOWORD(b)==WM_LBUTTONUP)Show(true);if(LOWORD(b)==WM_RBUTTONUP)Menu();return 0;
-    case WM_HOTKEY:Tell(L"KEY\t"+std::to_wstring(int(a)));return 0;
+    case WM_HOTKEY:if(a==over::kKey){if(over::open)over::Close(true);else over::Open();return 0;}Tell(L"KEY\t"+std::to_wstring(int(a)));return 0;
     case WM_CLOSE:
+        if(over::open){over::Close(true);return 0;}
         if(!Stay()){SavePlace();ShowWindow(w,SW_HIDE);gQuit=true;DestroyWindow(w);return 0;}
         SavePlace();ShowWindow(w,SW_HIDE);Fit();
         {DWORD told=0,n=sizeof told;RegGetValueW(HKEY_CURRENT_USER,kSaved,L"Told",RRF_RT_REG_DWORD,nullptr,&told,&n);
@@ -869,7 +894,7 @@ static LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b){
     case WM_ENDSESSION:if(a){SavePlace();gQuit=true;DestroyWindow(w);}return 0;
     case WM_DESTROY:
         if(IsWindowVisible(w))SavePlace();
-        FreeKeys();Tray(NIM_DELETE);DropSites();if(gCtrl)gCtrl->Close();PostQuitMessage(0);return 0;
+        over::End();FreeKeys();Tray(NIM_DELETE);DropSites();if(gCtrl)gCtrl->Close();PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(w,m,a,b);
 }
@@ -911,7 +936,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR line,int){
     }
     if(!gTest.empty()){SetWindowLongPtrW(gWnd,GWL_EXSTYLE,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);SetWindowPos(gWnd,HWND_BOTTOM,-9000,-9000,1360,860,SWP_NOACTIVATE);ShowWindow(gWnd,SW_SHOWNOACTIVATE);}
     else if(!tray){ShowWindow(gWnd,cmd);UpdateWindow(gWnd);}
-    if(gTest.empty())LinkKind();
+    if(gTest.empty()){LinkKind();SetTimer(gWnd,8,1500,nullptr);}
     if(gTest.empty())CloseHandle(CreateThread(nullptr,0,Watch,nullptr,0,nullptr));
     StartPage();
     MSG m;while(GetMessageW(&m,nullptr,0,0)>0){TranslateMessage(&m);DispatchMessageW(&m);}

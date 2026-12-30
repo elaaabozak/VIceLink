@@ -115,6 +115,20 @@ $('lang').onclick=()=>{
  show('Langue',grid)
 };
 let emojiList;
+// The emojis and the GIFs one keeps (30/12/2026, suggested by Diphool): on the account, the same on all its devices.
+const favs=()=>({emoji:[],gif:[],...state.user?.favs}),favWord=()=>words('Favoris','Favourites','Favoriten','Favoritos','Preferiti','Избранное');
+async function favTurn(kind,value){
+ const old=state.user.favs,now=favs(),on=!now[kind].includes(value),most=kind==='gif'?200:100;
+ if(on&&now[kind].length>=most){notify(words('La liste des favoris est pleine.','The list of favourites is full.','Die Favoritenliste ist voll.','La lista de favoritos está llena.','L’elenco dei preferiti è pieno.','Список избранного заполнен.'));return false}
+ state.user.favs={...now,[kind]:on?[value,...now[kind]]:now[kind].filter(x=>x!==value)};
+ try{await api('favs',{favs:state.user.favs})}catch(e){state.user.favs=old;notify(e.message);return !on}
+ return on
+}
+// The star on a GIF.
+function favStar(id,after){
+ const b=button('',async e=>{e.stopPropagation();draw(!favs().gif.includes(id));draw(await favTurn('gif',id));after?.()},'fav-star'),draw=on=>{b.setAttribute('aria-pressed',String(on));b.title=on?words('Retirer des favoris','Remove from favourites','Aus Favoriten entfernen','Quitar de favoritos','Rimuovi dai preferiti','Убрать из избранного'):words('Ajouter aux favoris','Add to favourites','Zu Favoriten hinzufügen','Añadir a favoritos','Aggiungi ai preferiti','Добавить в избранное');b.setAttribute('aria-label',b.title)};
+ b.append(icon('star'));draw(favs().gif.includes(id));return b
+}
 // The emoji window: one section a family with its tab, the last ones used first, the skin colour chosen once, and a search in the
 // language of the page (vl-emoji-xx.js). A family is only drawn when it comes near.
 const emojiTabs={'Smileys & Emotion':['😀',()=>words('Visages et émotions','Faces and emotions','Gesichter und Gefühle','Caras y emociones','Faccine ed emozioni','Лица и эмоции')],'People & Body':['👋',()=>words('Gestes et personnes','Gestures and people','Gesten und Menschen','Gestos y personas','Gesti e persone','Жесты и люди')],'Animals & Nature':['🌴',()=>words('Animaux et nature','Animals and nature','Tiere und Natur','Animales y naturaleza','Animali e natura','Животные и природа')],'Food & Drink':['🍔',()=>words('Nourriture et boissons','Food and drink','Essen und Trinken','Comida y bebida','Cibo e bevande','Еда и напитки')],'Travel & Places':['🚗',()=>words('Voyage et lieux','Travel and places','Reisen und Orte','Viajes y lugares','Viaggi e luoghi','Поездки и места')],'Activities':['🎮',()=>words('Activités','Activities','Aktivitäten','Actividades','Attività','Занятия')],'Objects':['💡',()=>words('Objets','Objects','Objekte','Objetos','Oggetti','Предметы')],'Symbols':['💜',()=>words('Symboles','Symbols','Symbole','Símbolos','Simboli','Символы')],'Flags':['🏁',()=>words('Drapeaux','Flags','Flaggen','Banderas','Bandiere','Флаги')]};
@@ -130,14 +144,16 @@ async function emojiPicker(title,choose,selected=[],own=true){
  if(!emojiNames.has(locale))emojiNames.set(locale,locale==='en'?{}:await import('/vl-emoji-'+locale+'.js').then(m=>m.default).catch(()=>({})));
  const names=emojiNames.get(locale),plain=x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
  const page=el('div','','emoji-page'),search=el('input'),find=el('label','','search'),tabs=el('nav','','emoji-tabs'),grid=el('div','','emoji-list'),foot=el('div','','emoji-foot'),tones=el('div','','emoji-tones');
+ // Keeping: a click on an emoji adds it to the favourites or takes it out, instead of writing it. The right button does it at any time.
+ let keeping=false;const turn=async value=>{await favTurn('emoji',value);if(!page.isConnected)return;const at=grid.scrollTop,high=grid.scrollHeight;render();grid.scrollTop=at&&!search.value?at+grid.scrollHeight-high:at},hold=(b,value)=>{const go=b.onclick;b.onclick=()=>keeping?turn(value):go();if(state.user)b.oncontextmenu=e=>{e.preventDefault();turn(value)};b.classList.toggle('kept',favs().emoji.includes(value));return b};
  let tone=saved('vl-emoji-tone','');if(!emojiTones.includes(tone))tone='';
  const base=emojiList.filter(r=>!/skin tone/.test(r[1])),toned=new Map(emojiList.filter(r=>/skin tone/.test(r[1])).map(r=>[r[1],r[0]]));
  const skin=([e,n])=>!tone?e:toned.get(n+': '+tone+' skin tone')||toned.get(n.replace(': ',': '+tone+' skin tone, '))||e;
  const known=new Set(emojiList.map(r=>r[0])),recent=saved('vl-emoji-recent',[]).filter(e=>known.has(e)).slice(0,27),row=new Map(base.map(r=>[r[0],r]));
  const used=(e,mine)=>{if(!mine)keep('vl-emoji-recent',JSON.stringify([e,...recent.filter(x=>x!==e)].slice(0,27)));$('modal').close();return choose(e,mine)};
  const nameOfIt=r=>names[r[0]]?.[0]||r[1];
- const tile=r=>{const e=skin(r),b=button('',()=>used(e));b.textContent=e;b.title=nameOfIt(r);b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(selected.some(x=>x.mine&&x.emoji===e)));return b};
- const smile=e=>{const value='[e:'+e.key+':'+e.name+']',b=button('',()=>used(value,e));b.append(smileImage(e.key,e.name,''));b.title=':'+e.name+': · '+e.club.name;b.setAttribute('aria-label',e.name);b.setAttribute('aria-pressed',String(selected.some(x=>x.mine&&x.emoji===value)));return b};
+ const tile=r=>{const e=skin(r),b=button('',()=>used(e));b.textContent=e;b.title=nameOfIt(r);b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(selected.some(x=>x.mine&&x.emoji===e)));return hold(b,e)};
+ const smile=e=>{const value='[e:'+e.key+':'+e.name+']',b=button('',()=>used(value,e));b.append(smileImage(e.key,e.name,''));b.title=':'+e.name+': · '+e.club.name;b.setAttribute('aria-label',e.name);b.setAttribute('aria-pressed',String(selected.some(x=>x.mine&&x.emoji===value)));return hold(b,value)};
  const watch=new IntersectionObserver(all=>{for(const x of all)if(x.isIntersecting)x.target.fill?.()},{root:grid,rootMargin:'500px'});
  let parts=[];
  // `make` gives the tiles of a section; `n`, how many it will hold, keeps its place before it is drawn.
@@ -151,8 +167,10 @@ async function emojiPicker(title,choose,selected=[],own=true){
      const found=base.map(r=>[score(r),r]).filter(x=>x[0]<9).sort((a,b)=>a[0]-b[0]).map(x=>x[1]).filter(r=>r[2]==='Flags'||emojiDraws(r[0])).slice(0,180),line=el('div','','emoji-grid picker');
      line.append(...mine.filter(e=>plain(e.name).includes(q)).map(smile),...found.map(tile));grid.append(line.children.length?line:el('p',words('Aucun emoji trouvé.','No emoji found.','Kein Emoji gefunden.','Ningún emoji encontrado.','Nessuna emoji trovata.','Эмодзи не найдены.'),'club-note'));return
    }
+   const liked=favs().emoji.map(v=>{const own=v.startsWith('[')&&mine.find(e=>'[e:'+e.key+':'+e.name+']'===v);return own?()=>smile(own):v.startsWith('[')?null:()=>{const b=tile(row.get(v)||[v,emojiList.find(r=>r[0]===v)?.[1]||v]);b.textContent=v;b.onclick=()=>used(v);return hold(b,v)}}).filter(Boolean);
+   if(liked.length)part(icon('star'),favWord(),liked.length,()=>liked.map(make=>make()));
    const often=recent.length?recent:state.reactions.slice(0,27);
-   part(icon('date'),recent.length?words('Récents','Recent','Zuletzt benutzt','Recientes','Recenti','Недавние'):words('Les plus utilisés','Most used','Am häufigsten','Más usados','Più usate','Часто используемые'),often.length,()=>often.map(e=>{const b=tile(row.get(e)||[e,emojiList.find(r=>r[0]===e)?.[1]||e]);b.textContent=e;b.onclick=()=>used(e);return b}));
+   part(icon('date'),recent.length?words('Récents','Recent','Zuletzt benutzt','Recientes','Recenti','Недавние'):words('Les plus utilisés','Most used','Am häufigsten','Más usados','Più usate','Часто используемые'),often.length,()=>often.map(e=>{const b=tile(row.get(e)||[e,emojiList.find(r=>r[0]===e)?.[1]||e]);b.textContent=e;b.onclick=()=>used(e);return hold(b,e)}));
    const clubs=new Map();for(const e of mine)(clubs.get(e.club.name)||clubs.set(e.club.name,[]).get(e.club.name)).push(e);
    for(const [name,list] of clubs)part(smileImage(list[0].key,name,''),name,list.length,()=>list.map(smile));
    for(const [g,[mark,name]] of Object.entries(emojiTabs)){const list=base.filter(r=>r[2]===g);if(list.length)part(mark,name(),list.length,()=>list.filter(r=>g==='Flags'||emojiDraws(r[0])).map(tile))}
@@ -160,7 +178,8 @@ async function emojiPicker(title,choose,selected=[],own=true){
  }
  const hands=['✋','✋🏻','✋🏼','✋🏽','✋🏾','✋🏿'];emojiTones.forEach((k,i)=>{const b=button('',()=>{tone=k;keep('vl-emoji-tone',JSON.stringify(k));for(const o of tones.children)o.setAttribute('aria-pressed',String(o===b));const at=grid.scrollTop;render();grid.scrollTop=at});b.textContent=hands[i];b.setAttribute('aria-pressed',String(k===tone));b.setAttribute('aria-label',words('Couleur de peau','Skin colour','Hautfarbe','Color de piel','Colore della pelle','Цвет кожи')+' '+(i+1));tones.append(b)});
  search.type='search';search.placeholder=words('Rechercher un emoji','Search an emoji','Emoji suchen','Buscar un emoji','Cerca un’emoji','Найти эмодзи');search.setAttribute('aria-label',search.placeholder);find.append(icon('search'),search);
- const told=el('span');grid.addEventListener('pointerover',e=>{const b=e.target.closest('button');if(b)told.textContent=b.title});foot.append(told,tones);
+ const told=el('span');grid.addEventListener('pointerover',e=>{const b=e.target.closest('button');if(b)told.textContent=b.title});
+ const star=button('',()=>{keeping=!keeping;star.setAttribute('aria-pressed',String(keeping));page.classList.toggle('keeping',keeping);told.textContent=keeping?words('Clique sur un emoji pour l’ajouter ou le retirer.','Click an emoji to add or remove it.','Klick auf ein Emoji, um es hinzuzufügen oder zu entfernen.','Haz clic en un emoji para añadirlo o quitarlo.','Clicca un’emoji per aggiungerla o toglierla.','Нажми на эмодзи, чтобы добавить или убрать его.'):''},'fav-mode');star.append(icon('star'),el('span',favWord()));star.setAttribute('aria-pressed','false');star.hidden=!state.user;foot.append(star,told,tones);
  let wait;search.oninput=()=>{clearTimeout(wait);wait=setTimeout(render,120)};grid.onscroll=lit;page.append(find,tabs,grid,foot);show(title,page);render();search.focus()
 }
 function el(tag,text,cls){const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n}
@@ -928,6 +947,7 @@ async function sendBig(file,going=()=>true,told,clip=false){
    return {big:id}
  }finally{bar.remove()}
 }
+Object.assign(paths,{start:'M7 4L20 12L7 20Z',popout:'M14 4H20V10M20 4L12 12M18 14V20H4V6H10',popin:'M20 10H14V4M14 10L21 3M18 14V20H4V6H10',shrink:'M4 14H10V20M20 10H14V4M14 10L20 4M10 14L4 20',grow:'M14 4H20V10M10 20H4V14M20 4L14 10M4 20L10 14'});
 const avatarVersion=new Map();
 function avatar(name,interactive=true){
  const box=el(interactive?'button':'span',name.slice(0,2).toUpperCase(),'avatar');
@@ -1170,7 +1190,7 @@ const callId=id=>'dm-'+Math.min(id,state.user.id)+'-'+Math.max(id,state.user.id)
 const callw=k=>({call:words('Appeler','Call','Anrufen','Llamar','Chiama','Позвонить'),join:words('Rejoindre l’appel','Join the call','Anruf beitreten','Unirse a la llamada','Entra in chiamata','Войти в звонок'),rings:words('Ça sonne…','Ringing…','Es klingelt…','Sonando…','Squilla…','Вызов…'),on:words('En appel','In the call','Im Anruf','En llamada','In chiamata','В звонке'),
  comes:words('Appel de ','Call from ','Anruf von ','Llamada de ','Chiamata da ','Звонок от '),calls:words('t’appelle','is calling you','ruft dich an','te llama','ti chiama','звонит тебе'),yes:words('Répondre','Answer','Annehmen','Responder','Rispondi','Ответить'),no:words('Refuser','Decline','Ablehnen','Rechazar','Rifiuta','Отклонить'),said:words(' ne peut pas répondre.',' cannot answer.',' kann nicht antworten.',' no puede responder.',' non può rispondere.',' не может ответить.'),friends:words('Les appels sont pour les amis.','Calls are for friends.','Anrufe sind für Freunde.','Las llamadas son para amigos.','Le chiamate sono per gli amici.','Звонки только для друзей.')}[k]);
 // The shared screens stand above the conversation during its call, and in the channel everywhere else.
-function seatScreens(home=false){const at=!home&&joined&&callWith(joined)&&exploring==='messages'&&callWith(joined)===dmWith&&$('dmThread');if(at){if(at.previousSibling!==screensGrid)at.before(screensGrid);return true}if(screensGrid.parentNode!==$('chat'))$('feed').before(screensGrid);return false}
+function seatScreens(home=false){const at=!home&&joined&&callWith(joined)&&exploring==='messages'&&callWith(joined)===dmWith&&$('dmThread');if(at){if(at.previousSibling!==stageGrip)putStage(at);return true}if(screensGrid.parentNode!==$('chat'))putStage($('feed'));return false}
 let ringing=null,callMet='';
 function ringEnd(){if(!ringing)return;clearInterval(ringing.tick);clearTimeout(ringing.end);ringing.box.remove();ringing=null}
 function ringStart({from,name,room:id}){
@@ -2031,17 +2051,24 @@ async function sendGif(id){
 }
 function gifPicker(use=sendGif){
  const local=button(tr('Joindre un GIF','Attach GIF'),()=>{$('modal').close();picker(attach)});local.hidden=use!==sendGif;
- const form=el('form','','gif-search'),q=el('input'),grid=el('div','','gif-grid'),credit=giphyLink();
+ const form=el('form','','gif-search'),q=el('input'),list=el('div','','gif-grid'),grid=el('div','','gif-cols');list.append(grid);
  q.type='search';q.maxLength=50;q.placeholder=words('Rechercher sur GIPHY','Search GIPHY','GIPHY durchsuchen','Buscar en GIPHY','Cerca su GIPHY','Поиск в GIPHY');
  const search=ico('Rechercher','search',()=>form.requestSubmit());
  form.append(q,search);
- show('GIF',form,grid,credit,local);
+ const bar=el('div','','gif-tabs'),all=button('',()=>{liked=false;form.requestSubmit()}),mine=button('',()=>{liked=true;kept()});all.textContent='GIPHY';mine.append(icon('star'),el('span',favWord()));bar.append(all,mine);bar.hidden=!state.user;
+ let liked=false,seq=0;const lit=()=>{all.setAttribute('aria-pressed',String(!liked));mine.setAttribute('aria-pressed',String(liked));form.hidden=liked};lit();
+ const tile=(id,url,title,width,height)=>{
+   const box=el('span','','gif-tile'),img=new Image();img.src=url;img.alt=title||'GIF';img.loading='lazy';
+   if(width&&height){img.width=width;img.height=height}   // the place is kept while the picture loads
+   const pick=button('',()=>{$('modal').close();return use(id)});pick.append(img);box.append(pick);if(state.user)box.append(favStar(id,()=>liked&&kept()));return box
+ };
+ const kept=()=>{++seq;lit();const all=favs().gif;grid.replaceChildren(...all.map(id=>tile(id,'https://media.giphy.com/media/'+id+'/200w.gif')));if(!all.length)grid.textContent=words('Aucun favori. Clique sur l’étoile d’un GIF pour le garder ici.','No favourites yet. Click the star of a GIF to keep it here.','Noch keine Favoriten. Klick auf den Stern eines GIFs, um es hier zu behalten.','Aún no hay favoritos. Haz clic en la estrella de un GIF para guardarlo aquí.','Nessun preferito. Clicca la stella di una GIF per tenerla qui.','Пока нет избранного. Нажми на звезду GIF, чтобы сохранить её здесь.')};
+ show('GIF',bar,form,list,local);
  if(!state.giphy){
-   form.remove();grid.textContent=words('Recherche GIPHY non configurée','GIPHY search not configured','GIPHY-Suche nicht eingerichtet','Búsqueda GIPHY sin configurar','Ricerca GIPHY non configurata','Поиск GIPHY не настроен');return
+   bar.remove();form.remove();grid.textContent=words('Recherche GIPHY non configurée','GIPHY search not configured','GIPHY-Suche nicht eingerichtet','Búsqueda GIPHY sin configurar','Ricerca GIPHY non configurata','Поиск GIPHY не настроен');return
  }
- let seq=0;
  form.onsubmit=async e=>{
-   e.preventDefault();const n=++seq,query=q.value.trim();
+   e.preventDefault();const n=++seq,query=q.value.trim();lit();
    grid.textContent='…';
    try{
      const known=gifsFound.get(query.toLowerCase());
@@ -2049,12 +2076,7 @@ function gifPicker(use=sendGif){
      if(items!==known?.items)gifsFound.set(query.toLowerCase(),{at:Date.now(),items});
      if(n!==seq||!grid.isConnected)return;
      grid.replaceChildren();
-     for(const item of items){
-       const img=new Image(),{url,width,height}=item.images.fixed_width;img.src=url;img.alt=item.title||'GIF';img.loading='lazy';
-       if(width&&height){img.width=width;img.height=height}   // the place is kept while the picture loads
-       const pick=button('',()=>{$('modal').close();return use(item.id)});
-       pick.append(img);grid.append(pick)
-     }
+     for(const item of items){const {url,width,height}=item.images.fixed_width;grid.append(tile(item.id,url,item.title,width,height))}
      if(!items.length)grid.textContent=t('Aucun résultat')
    }catch(e){if(n===seq)grid.textContent=e.busy?words('GIPHY a atteint sa limite de recherches pour cette heure. Réessaie un peu plus tard.','GIPHY has reached its search limit for this hour. Try again a little later.','GIPHY hat das Suchlimit für diese Stunde erreicht. Versuch es etwas später noch einmal.','GIPHY ha alcanzado su límite de búsquedas de esta hora. Inténtalo un poco más tarde.','GIPHY ha raggiunto il limite di ricerche per quest’ora. Riprova un po’ più tardi.','GIPHY исчерпал лимит поисков на этот час. Попробуй немного позже.'):t('Service indisponible')}
  };
@@ -2082,7 +2104,7 @@ const lazyGif=new IntersectionObserver(entries=>{
      target.classList.remove('gif-wait');
      if(!target.isConnected)return;
      const list=target.closest('#feed,#dmThread'),low=list&&list.scrollHeight-list.scrollTop-list.clientHeight<95;
-     target.replaceChildren(img);if(low)list.scrollTop=list.scrollHeight
+     target.replaceChildren(img,...state.user?[favStar(id)]:[]);if(low)list.scrollTop=list.scrollHeight
    };
    img.src='https://media.giphy.com/media/'+id+'/200.gif';
  }
@@ -2892,7 +2914,7 @@ function drawScreens(){
  if(display)live.set(peer,[state.user.name,hold?hold.media:display,!!display.music]);
  for(const v of state.voice)if(joined&&v.room===joined&&v.sharing&&peers.get(v.id)?.remoteScreen)
    live.set(v.id,[v.name,peers.get(v.id).remoteScreen,!!v.music]);
- for(const item of [...grid.children])if(!live.has(item.dataset.id)){item.querySelector('video').srcObject=null;screenSound.get(item.dataset.id)?.source.disconnect();screenSound.delete(item.dataset.id);item.remove()}
+ for(const item of [...grid.children])if(!live.has(item.dataset.id)){if(document.pictureInPictureElement===item.querySelector('video'))document.exitPictureInPicture().catch(()=>{});item.querySelector('video').srcObject=null;screenSound.get(item.dataset.id)?.source.disconnect();screenSound.delete(item.dataset.id);item.remove()}
  for(const [id,[name,whole,music]] of live){
    // Music has no picture: without the empty video line, the player does not wait for one.
    const heard=music&&whole.getAudioTracks()[0],media=heard?(heard.alone??=new MediaStream([heard])):whole;
@@ -2902,8 +2924,8 @@ function drawScreens(){
      const video=el('video');video.autoplay=true;video.playsInline=true;video.muted=true;video.controls=true;
      if(id!==peer&&prefs.output&&video.setSinkId)video.setSinkId(prefs.output).catch(()=>{});
      const caption=el('figcaption');caption.append(el('span'),el('small'),el('small','','rate'));tile.append(video,caption);
-     if(id===peer){const change=button('',()=>display?.music?musicPage():startShare(true),'share-change');change.append(icon('screen'),el('span',words('Changer','Change','Wechseln','Cambiar','Cambia','Сменить')));tile.append(change)}
-     grid.append(tile)
+     let change=null;if(id===peer){change=button('',()=>display?.music?musicPage():startShare(true),'share-change');change.append(icon('screen'),el('span',words('Changer','Change','Wechseln','Cambiar','Cambia','Сменить')))}
+     grid.append(tile);stageActs(tile,video,change)
    }
    tile.classList.toggle('music',music);musicBar(tile,id,music);
    const video=tile.firstChild,quiet=String(id===peer||silent);
@@ -3406,9 +3428,10 @@ function appMessage(all){
  if(action==='SOUNDS')return $('music-list')?.fill(all.slice(1).filter(Boolean));
  if(action==='KEY'&&joined)Object.values(keyActions)[a-1]?.();
  if(action==='HOTKEY'){const name=Object.keys(keyActions)[a-1];if(b==='1')keyRefused.delete(name);else{keyRefused.add(name);notify(words('Raccourci déjà pris par un autre programme : ','Shortcut already used by another program: ','Tastenkürzel wird schon von einem anderen Programm benutzt: ','Atajo ya usado por otro programa: ','Scorciatoia già usata da un altro programma: ','Сочетание уже занято другой программой: ')+keyText(keys[name]))}}
- if(action==='RUNNERS'){runners.told=true;runners.now=a||'';runners.list=all.slice(2).map(x=>x.split('|')).filter(x=>x.length===2).map(([id,file])=>({id,file}));document.querySelector('[data-runners]')?.draw();if(exploring==='play')serversDraw();const go=$('playNow');if(go){go.hidden=!runners.now;go.lastChild.textContent=rw('play')+' · '+runnerName(runners.list.find(r=>r.id===runners.now))}return}
+ if(action==='RUNNERS'){runners.told=true;runners.now=a||'';runners.list=all.slice(2).map(x=>x.split('|')).filter(x=>x.length===2).map(([id,file])=>({id,file}));document.querySelector('[data-runners]')?.draw();document.querySelector('.play-box')?.draw();if(exploring==='play')serversDraw();const go=$('playNow');if(go){go.hidden=!runners.now;go.lastChild.textContent=rw('play')+' · '+runnerName(runners.list.find(r=>r.id===runners.now))}return}
+ if(action==='RUNNERSFOUND'){runners.looking=false;document.querySelector('.play-box')?.draw();return}
  if(action==='PLAYING'){if(a!=='1')notify(rw('failed'));return}
- if(action==='SETTINGS'){Object.assign(appSettings,{start:a==='1',stay:b==='1',version:c});$('app-options')?.redraw()}
+ if(action==='SETTINGS'){Object.assign(appSettings,{start:a==='1',stay:b==='1',version:c,over:all[4]!==undefined?all[4]==='1':null});$('app-options')?.redraw()}
 }
 // --- Microphone and sound. Works during a call, or alone with a test where one hears oneself.
 let testing=false;
@@ -3516,8 +3539,9 @@ function appOptions(page){
    box.replaceChildren(
      toggleLine(words('Démarrer avec Windows','Start with Windows','Mit Windows starten','Iniciar con Windows','Avvia con Windows','Запускать вместе с Windows'),appSettings.start,on=>desktopApp.postMessage('OPTION\tstart\t'+Number(on)),words('VIceLink s’ouvre en silence, à côté de l’horloge.','VIceLink opens quietly, next to the clock.','VIceLink öffnet sich leise neben der Uhr.','VIceLink se abre en silencio, junto al reloj.','VIceLink si apre in silenzio, vicino all’orologio.','VIceLink тихо откроется рядом с часами.')),
      toggleLine(words('Rester ouvert quand je ferme la fenêtre','Stay open when I close the window','Geöffnet bleiben, wenn ich das Fenster schließe','Seguir abierto al cerrar la ventana','Resta aperto quando chiudo la finestra','Оставаться открытым после закрытия окна'),appSettings.stay,on=>desktopApp.postMessage('OPTION\tstay\t'+Number(on)),words('Tu continues à recevoir les messages et le vocal n’est pas coupé.','You keep getting messages and voice is not cut.','Du bekommst weiter Nachrichten und der Sprachraum bleibt aktiv.','Sigues recibiendo mensajes y la voz no se corta.','Continui a ricevere messaggi e il vocale non si interrompe.','Сообщения продолжат приходить, голос не прервётся.')),
+     ...(appSettings.over===null||appSettings.over===undefined?[]:[toggleLine(words('VIceLink par-dessus le jeu (Alt + 6)','VIceLink over the game (Alt + 6)','VIceLink über dem Spiel (Alt + 6)','VIceLink encima del juego (Alt + 6)','VIceLink sopra il gioco (Alt + 6)','VIceLink поверх игры (Alt + 6)'),appSettings.over,on=>desktopApp.postMessage('OPTION\toverlay\t'+Number(on)),words('Marche avec tous les portages, jeu en plein écran fenêtré. Rien n’est ajouté au jeu. Avec VI-Engine, c’est la touche choisie dans son launcher.','Works with every port, with the game in borderless full screen. Nothing is added to the game. With VI-Engine, it is the key chosen in its launcher.','Funktioniert mit jedem Port, Spiel im randlosen Vollbild. Am Spiel wird nichts geändert. Mit VI-Engine gilt die Taste aus dessen Launcher.','Funciona con todos los ports, con el juego en pantalla completa sin bordes. No se añade nada al juego. Con VI-Engine, es la tecla elegida en su launcher.','Funziona con tutti i port, con il gioco a schermo intero senza bordi. Non si aggiunge nulla al gioco. Con VI-Engine vale il tasto scelto nel suo launcher.','Работает с любым портом, если игра в окне без рамок. К игре ничего не добавляется. С VI-Engine действует клавиша из его лаунчера.'))]),
      ...(webTabs?[toggleLine(tw('inside'),localStorage.getItem('vl-links')==='inside',on=>localStorage.setItem('vl-links',on?'inside':'outside'),tw('insideNote'))]:[]),
-     el('p','VIceLink '+appSettings.version+' · '+words('les mises à jour te sont proposées à l’ouverture','updates are offered when it opens','Updates installieren sich selbst','las actualizaciones se instalan solas','gli aggiornamenti si installano da soli','обновления ставятся сами')))
+     el('p','VIceLink '+appSettings.version+' · '+words('les mises à jour te sont proposées à l’ouverture','updates are offered when it opens','Updates installieren sich selbst','las actualizaciones se instalan solas','gli aggiornamenti si installano da soli','обновления ставятся сами')),(()=>{const a=link(words('Mentions légales et confidentialité','Legal notice and privacy','Impressum und Datenschutz','Aviso legal y privacidad','Note legali e privacy','Правовая информация и конфиденциальность'),'/legal.html');a.target='_blank';return a})())
  };
  box.redraw();if(desktopApp)desktopApp.postMessage('SETTINGS')
 }
@@ -3634,6 +3658,38 @@ const clubKinds={play:['🎮',['Jeu','Gaming','Gaming','Juego','Gioco','Игры
  mods:['🔧',['Mods et maps','Mods and maps','Mods und Maps','Mods y mapas','Mod e mappe','Моды и карты']],tech:['💻',['Technique','Tech','Technik','Tecnología','Tecnica','Техника']],chat:['💬',['Discussion','Chatting','Plaudern','Charla','Chiacchiere','Общение']],other:['🌴',['Autre','Other','Anderes','Otro','Altro','Другое']]};
 const kindName=id=>clubKinds[id][0]+' '+words(...clubKinds[id][1]);
 const screensGrid=$('screens');
+// The line under the shared screens: pulled up or down, it gives its room to the messages. Kept on this device; a double click puts it back.
+const stageGrip=el('div');stageGrip.id='stageGrip';stageGrip.tabIndex=0;stageGrip.setAttribute('role','separator');stageGrip.setAttribute('aria-orientation','horizontal');
+const stageWord=k=>({grip:words('Tire pour agrandir ou réduire la vidéo. Double-clic : taille d’origine.','Drag to resize the video. Double-click: original size.','Ziehen, um das Video zu vergrößern oder zu verkleinern. Doppelklick: ursprüngliche Größe.','Arrastra para cambiar el tamaño del vídeo. Doble clic: tamaño original.','Trascina per ridimensionare il video. Doppio clic: dimensione originale.','Потяни, чтобы изменить размер видео. Двойной щелчок: исходный размер.'),
+ out:words('Ouvrir dans une fenêtre à part','Open in its own window','In eigenem Fenster öffnen','Abrir en otra ventana','Apri in una finestra a parte','Открыть в отдельном окне'),back:words('Ramener ici','Bring it back','Zurückholen','Traer aquí','Riporta qui','Вернуть сюда'),away:words('Dans une fenêtre à part','In its own window','In eigenem Fenster','En otra ventana','In una finestra a parte','В отдельном окне'),
+ small:words('Réduire','Make smaller','Verkleinern','Reducir','Riduci','Уменьшить'),large:words('Agrandir','Make larger','Vergrößern','Ampliar','Ingrandisci','Увеличить')}[k]);
+const stageMost=()=>Math.max(160,innerHeight-360),stageNow=()=>[...screensGrid.querySelectorAll('figure:not(.music,.away) video')][0]?.clientHeight||240;
+function stageSize(px,store=true){
+ if(px)px=Math.round(Math.min(stageMost(),Math.max(90,px)));
+ px?screensGrid.style.setProperty('--stage',px+'px'):screensGrid.style.removeProperty('--stage');if(store)keep('vl-stage',String(px||0));
+ const small=!!px&&px<=130;for(const b of screensGrid.querySelectorAll('.stage-size')){b.replaceChildren(icon(small?'grow':'shrink'));b.title=stageWord(small?'large':'small');b.setAttribute('aria-label',b.title)}
+}
+stageGrip.onpointerdown=e=>{
+ if(e.button)return;e.preventDefault();stageGrip.setPointerCapture(e.pointerId);const from=e.clientY,high=stageNow();stageGrip.classList.add('held');
+ stageGrip.onpointermove=m=>stageSize(high+m.clientY-from,false);
+ stageGrip.onpointerup=stageGrip.onpointercancel=()=>{stageGrip.onpointermove=stageGrip.onpointerup=stageGrip.onpointercancel=null;stageGrip.classList.remove('held');stageSize(stageNow())}
+};
+stageGrip.ondblclick=()=>stageSize(0);
+stageGrip.onkeydown=e=>{const by={ArrowUp:-40,ArrowDown:40}[e.key];if(by){e.preventDefault();stageSize(stageNow()+by)}else if(e.key==='Home'){e.preventDefault();stageSize(0)}};
+// Moved without a cut where the browser can: the video goes on, and its own window stays open.
+function putStage(before){for(const node of [screensGrid,stageGrip]){const box=before.parentNode;if(box.moveBefore&&node.isConnected)try{box.moveBefore(node,before);continue}catch{}before.before(node)}}
+screensGrid.after(stageGrip);
+// The buttons of a shared screen: smaller, and its own window over the games and the other programs.
+function stageActs(tile,video,extra){
+ const acts=el('div','','stage-acts');if(extra)acts.append(extra);
+ const size=button('',()=>{const small=stageNow()<=130;stageSize(small?saved('vl-stage-large',0):(keep('vl-stage-large',String(saved('vl-stage',0))),110))},'stage-size');acts.append(size);
+ if(document.pictureInPictureEnabled){
+   const out=button('',()=>document.pictureInPictureElement===video?document.exitPictureInPicture():video.requestPictureInPicture().catch(()=>notify('Action impossible ou nom déjà pris')),'stage-out');
+   const paint=()=>{const away=document.pictureInPictureElement===video;tile.classList.toggle('away',away);out.replaceChildren(icon(away?'popin':'popout'),...(away?[el('span',stageWord('back'))]:[]));out.title=stageWord(away?'back':'out');out.setAttribute('aria-label',out.title);tile.dataset.away=away?stageWord('away'):''};
+   video.addEventListener('enterpictureinpicture',paint);video.addEventListener('leavepictureinpicture',()=>{paint();video.play().catch(()=>{})});paint();acts.append(out)
+ }
+ tile.append(acts);stageGrip.title=stageWord('grip');stageGrip.setAttribute('aria-label',stageGrip.title);stageSize(saved('vl-stage',0),false)
+}
 const voiceBar=$('voice');   // moves to the top of these pages during a call
 let place=0,exploring=false,bandDrawn='';
 const lastRoom=new Map(),clubData=new Map();let clubTimer;
@@ -3660,10 +3716,22 @@ function clubIcon(c,code){
 const clubPicture=(c,code)=>'url("'+(c.bannerUrl||(c.banner?clubSrc(c,'banner',code)+(c.banner==='video'?'&film':''):picFile(c.drawing||clubDrawing(c))))+'")';
 // Two neighbouring numbers never have the same drawing.
 const clubDrawing=c=>c.id?pictures[c.id*7%pictures.length]:pictureOf(c.name||'VIceLink');
+// The flags of a community, three at most. Windows draws no flag of its own: they come from one picture, 16 a row (flag-icons, MIT).
+const flagCodes='WW EU AD AE AF AG AI AL AM AO AR AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BM BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NG NI NL NO NP NR NZ OM PA PE PF PG PH PK PL PM PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW'.split(' ');
+const flw=k=>({title:words('Drapeaux','Flags','Flaggen','Banderas','Bandiere','Флаги'),add:words('Ajouter un drapeau','Add a flag','Flagge hinzufügen','Añadir una bandera','Aggiungi una bandiera','Добавить флаг'),
+ hint:words('Le pays ou la langue de ta communauté, 3 au plus. Ils s’affichent sur sa carte.','The country or language of your community, 3 at most. They show on its card.','Das Land oder die Sprache deiner Community, höchstens 3. Sie erscheinen auf ihrer Karte.','El país o el idioma de tu comunidad, 3 como máximo. Se ven en su tarjeta.','Il paese o la lingua della tua community, 3 al massimo. Si vedono sulla sua scheda.','Страна или язык сообщества, не больше 3. Они видны на его карточке.'),
+ every:words('Tous les pays','All countries','Alle Länder','Todos los países','Tutti i paesi','Все страны'),world:words('Monde entier','Worldwide','Weltweit','Todo el mundo','Tutto il mondo','Весь мир')})[k];
+const flagName=code=>{if(code==='WW')return flw('world');try{return new Intl.DisplayNames([locale],{type:'region'}).of(code)}catch{return code}};
+function clubFlag(code){
+ const at=flagCodes.indexOf(code),i=el('i','','club-flag');if(at<0)return i;
+ i.style.backgroundPosition=(at%16)*100/15+'% '+Math.floor(at/16)*100/(Math.ceil(flagCodes.length/16)-1)+'%';i.title=flagName(code);i.setAttribute('role','img');i.setAttribute('aria-label',i.title);return i
+}
+const flagsSorted=codes=>[...codes].sort((a,b)=>(b==='WW')-(a==='WW')||(b==='EU')-(a==='EU')||flagName(a).localeCompare(flagName(b),locale));
 function clubCard(c,actions=[],code){
  const card=el('article','','club-card'),art=el('div','','club-art'),body=el('div','','club-body'),line=el('div','','club-line');
  card.style.setProperty('--tint',c.color);paintPic(art,clubPicture(c,code),'background',false);
  art.append(el('span',kindName(c.kind),'club-tag'));if(c.adult)art.append(el('span','18+','club-tag club-adult'));if(!c.public){const lock=el('span','','club-tag');lock.append(icon('lock'),w('private'));art.append(lock)}
+ if(c.flags?.length){const row=el('span','','club-flags');row.append(...c.flags.map(clubFlag));art.append(row)}
  line.append(el('span',plural(c.members)));if(c.online){const on=el('span',c.online+' '+w('online'),'club-on');line.append(on)}
  body.append(clubIcon(c,code),el('h3',c.name||w('namePlace')),el('p',c.about||''),line,...actions);card.append(art,body);return card
 }
@@ -3687,15 +3755,16 @@ function drawBand(){
    if(!exploring&&place===c.id){b.classList.add('active');b.setAttribute('aria-current','page')}
    b.title=c.name+(state.user?'\n'+w('orderHint'):'');b.dataset.club=c.id;band.append(b)
  }
- const add=button('',()=>state.user?clubCreate():auth(true),'club-pill club-new');add.append(icon('plus'),el('span',w('create')));
+ const add=button('',()=>state.user?clubCreate():auth(true),'club-pill club-new');add.append(icon('plus'),el('b',w('create')));add.classList.add('create-tab');
  const look=button('',()=>{drawer();location.hash='explore'},'club-pill club-new');look.append(icon('compass'),el('span',w('explore')));
  const shelf=button('',()=>{drawer();location.hash='creations'},'club-pill club-new');shelf.append(icon('box'),el('span',mw('title')));const news=(state.mods?.waiting||0)+(state.mods?.news||0);if(news)shelf.append(badge(news));
  look.dataset.tab='explore';shelf.dataset.tab='creations';const reel=button('',()=>{drawer();location.hash='clips'},'club-pill club-new');reel.append(icon('film'),el('span',cw('title')));reel.dataset.tab='clips';reel.hidden=!state.access.includes('clips');const lobby=button('',()=>{drawer();location.hash='lobbies'},'club-pill club-new');lobby.append(icon('volume'),el('span',lw('title')));lobby.dataset.tab='lobbies';lobby.hidden=!state.user;const den=!exploring&&myClub(place)?.brief,[lobbyNew,lobbyPing]=count(myLobbies().flatMap(c=>c.rooms.map(r=>r.id)));if(myClub(clubIn(joined))?.brief)lobby.append(icon('mic'));if(lobbyNew)lobby.append(badge(lobbyNew,lobbyPing));if(state.clubsAsked)look.append(badge(state.clubsAsked));const here=den?lobby:exploring==='lobbies'?lobby:exploring==='mods'?shelf:exploring==='clubs'?look:exploring==='clips'?reel:null;if(here){here.classList.add('active');here.setAttribute('aria-current','page')}
  const chart=button('',()=>{drawer();location.hash='map'},'club-pill club-new');chart.append(icon('map'),el('span',pw_('title')));chart.dataset.tab='map';chart.hidden=!state.user;if(exploring==='map')chart.classList.add('active');if(state.mapWaiting)chart.append(badge(state.mapWaiting));
  const play=button('',()=>{drawer();location.hash='play'},'club-pill club-new');play.append(icon('rack'),el('span',sw('title')));play.dataset.tab='play';if(exploring==='play')play.classList.add('active');
  // The pages of VIceLink stand in the header, before the account; the band keeps the communities.
- for(const b of [add,look,play,shelf,chart,reel,lobby]){b.classList.replace('club-pill','page-tab');b.setAttribute('aria-label',b.querySelector('span').textContent)}
- $('pages').replaceChildren(add,look,play,shelf,chart,reel,lobby);band.hidden=!band.children.length;band.scrollLeft=at;band.querySelector('.active')?.scrollIntoView({block:'nearest',inline:'nearest'})
+ const start=button('',()=>{drawer();playDialog()},'page-tab play-tab');start.append(icon('start'),el('b',plw('play')));
+ for(const b of [add,look,play,shelf,chart,reel,lobby]){b.classList.replace('club-pill','page-tab');b.setAttribute('aria-label',b.querySelector('span,b').textContent)}
+ $('pages').replaceChildren(start,add,look,play,shelf,chart,reel,lobby);band.hidden=!band.children.length;band.scrollLeft=at;band.querySelector('.active')?.scrollIntoView({block:'nearest',inline:'nearest'})
 }
 // --- Pictures of the categories and channels
 // The icon of the official community: its own, or the logo.
@@ -3755,7 +3824,11 @@ async function homeCentre(tab='look'){
  const field=(title,...nodes)=>{const box=el('div','','account-field');box.append(el('b',title),...nodes);return box};
  const arrows=(first,last,go)=>{const up=ico(w('up'),'up',()=>go(-1)),down=ico(w('down'),'down',()=>go(1));up.disabled=first;down.disabled=last;return state.arrange?[up,down]:[]};
  const drawn=homePics(),zones=state.zones.map(name=>({name,ids:(state.groups[name]||[]).filter(id=>!state.caps[id])})),voice=Object.keys(state.caps).filter(id=>!clubIn(id));
- if(tab==='look'){page.append(el('p',w('homeLook')),homeCard({members:homePeople().length,online:0,joined:true},true));if(lead)page.append(field(words('Thème','Theme','Design','Tema','Tema','Тема'),...themePart(0,()=>state.homeCard,body=>api('admin',{op:'homeTheme',...body}))))}
+ if(tab==='look'){page.append(el('p',w('homeLook')));if(!lead)page.append(homeCard({...state.homeCard,members:homePeople().length,online:0,joined:true},true));
+   else{const h=state.homeCard||{};page.append(clubForm({id:0,version:0,name:homeName(),about:h.about||w('homeText'),kind:h.kind||'play',color:h.color||clubTints[0],flags:h.flags||[],members:homePeople().length,online:h.online||0,public:true,iconUrl:homeLogo(),bannerUrl:(artUrl('home')||picUrl('avenue')).replace(/^url\("?|"?\)$/g,'')},t('Enregistrer'),async body=>{
+     if(body.icon)await api('art',{key:'home-icon',picture:body.icon});if(body.banner)await api('art',{key:'home',picture:body.banner});
+     if(body.name!==homeName())await api('admin',{op:'homeName',name:body.name});await act({op:'homeCard',about:body.about===w('homeText')?'':body.about,kind:body.kind,color:body.color,flags:body.flags||h.flags||[]});notify(words('Enregistré','Saved','Gespeichert','Guardado','Salvato','Сохранено'))}))}
+   if(lead)page.append(field(words('Thème','Theme','Design','Tema','Tema','Тема'),...themePart(0,()=>state.homeCard,body=>api('admin',{op:'homeTheme',...body}))))}
  if(tab==='rooms'){
    const check=(text,on)=>{const l=el('label','','toggle'),i=el('input');i.type='checkbox';i.checked=on;l.append(i,document.createTextNode(text));return l};
    const edit=r=>{
@@ -3993,7 +4066,8 @@ function explorePage(){
      const b=button('',()=>{wanted.kind=id;for(const o of kinds.children)o.setAttribute('aria-pressed',String(o===b));exploreList()});b.textContent=label;b.setAttribute('aria-pressed',String(wanted.kind===id));kinds.append(b)
    }
    sort.append(new Option(w('popular'),'popular'),new Option(w('recent'),'new'));sort.value=wanted.sort;sort.setAttribute('aria-label',w('popular'));sort.onchange=()=>{wanted.sort=sort.value;exploreList()};
-   bar.append(find,sort,kinds);
+   const lands=el('select');lands.id='clubLands';lands.hidden=true;lands.setAttribute('aria-label',flw('title'));lands.onchange=()=>{wanted.flag=lands.value;exploreList()};
+   bar.append(find,sort,lands,kinds);
    if(state.user?.role==='admin'){const l=el('label','','toggle'),box=el('input');box.type='checkbox';box.checked=wanted.all;box.onchange=()=>{wanted.all=box.checked;exploreList()};l.append(box,document.createTextNode(w('everything')));bar.append(l)}
    const grid=el('div','','club-grid');grid.id='clubGrid';page.replaceChildren(hero,bar,grid)
  }
@@ -4004,13 +4078,14 @@ function homeCard(home,only=false){
  const card=el('article','','club-card club-home'),art=el('div','','club-art'),body=el('div','','club-body'),line=el('div','','club-line'),face=el('span','','club-icon'),img=new Image(),acts=el('div','','home-acts');
  const tag=(shape,text)=>{const e=el('span','','club-tag');e.append(icon(shape),text);return e};
  paintPic(art,artUrl('home')||picUrl('avenue'),'background');art.append(tag('pin',w('pinned')),tag('check',w('official')));
+ if(home.color)card.style.setProperty('--tint',home.color);if(home.kind)art.append(el('span',kindName(home.kind),'club-tag'));if(home.flags?.length){const row=el('span','','club-flags');row.append(...home.flags.map(clubFlag));art.append(row)}
  img.alt='';img.src=homeLogo();face.append(img);line.append(el('span',plural(home.members)));if(home.online)line.append(el('span',home.online+' '+w('online'),'club-on'));
  const inside=home.joined||!state.user,open=button('',()=>location.hash=state.access.includes(lastRoom.get(0))?lastRoom.get(0):'general',home.joined?'club-open':'');open.textContent=w('open');
  if(!home.joined){const b=button('',()=>enterClub({home:true}),'primary');b.textContent=w('join');acts.append(b)}
  if(inside)acts.append(open);
  if(home.joined&&!state.panel?.includes('view')){const b=button('',()=>{if(confirm(w('leave')+' ?'))return homeSet(false)},'home-leave');b.textContent=w('leave');acts.append(b)}
  if(runsHome()){const b=button('',()=>homeCentre(),'club-open');b.append(icon('gear'),el('span',w('manage')));acts.append(b)}
- body.append(face,el('h3',home.name||homeName()),el('p',w('homeText')),line,...(only?[]:[acts]));card.append(art,body);return card
+ body.append(face,el('h3',home.name||homeName()),el('p',home.about||w('homeText')),line,...(only?[]:[acts]));card.append(art,body);return card
 }
 async function homeSet(on){
  await api('club',{op:'home',on});state=await api('state');if($('modal').open)$('modal').close();
@@ -4020,8 +4095,9 @@ let shelfPics=new Set;   // the drawings already on the page
 async function exploreList(next=false){
  const grid=$('clubGrid'),serial=++exploreSerial;if(!grid)return;
  wanted.from=next?wanted.from+24:0;
- const {list,more,home}=await listOf(grid,exploreList,api('clubs?'+new URLSearchParams({q:wanted.q,kind:wanted.kind,sort:wanted.sort,from:wanted.from,...(wanted.all?{all:1}:{})})));
+ const {list,more,home,flags}=await listOf(grid,exploreList,api('clubs?'+new URLSearchParams({q:wanted.q,kind:wanted.kind,...(wanted.flag?{flag:wanted.flag}:{}),sort:wanted.sort,from:wanted.from,...(wanted.all?{all:1}:{})})));
  if(serial!==exploreSerial||exploring!=='clubs')return;
+ const lands=$('clubLands');if(flags&&lands){const have=new Set([...flags,...(wanted.flag?[wanted.flag]:[])]);lands.replaceChildren(new Option(flw('every'),''),...flagsSorted(have).map(x=>new Option(flagName(x),x)));lands.value=wanted.flag||'';lands.hidden=!have.size}
  grid.querySelector('.club-more')?.remove();if(!next){grid.replaceChildren();shelfPics=new Set(['marina','avenue'])}
  if(home)grid.append(homeCard(home));
  for(const c of list)if(!c.banner&&!shelfPics.has(clubDrawing(c)))shelfPics.add(c.drawing=clubDrawing(c));
@@ -4080,7 +4156,32 @@ const rw=k=>({app:words('Avec l’application Windows','With the Windows app','M
  pick:words('Choisir un autre programme (.exe)','Choose another program (.exe)','Anderes Programm wählen (.exe)','Elegir otro programa (.exe)','Scegli un altro programma (.exe)','Выбрать другую программу (.exe)'),play:words('Lancer le jeu','Start the game','Spiel starten','Iniciar el juego','Avvia il gioco','Запустить игру'),none:words('Aucun logiciel reconnu sur ce PC. Choisis le tien.','No known program on this PC. Choose yours.','Kein bekanntes Programm auf diesem PC. Wähle deins.','Ningún programa reconocido en este PC. Elige el tuyo.','Nessun programma riconosciuto su questo PC. Scegli il tuo.','На этом ПК ничего не найдено. Выбери свою программу.'),
  absent:words('Pas installé sur ce PC','Not installed on this PC','Nicht auf diesem PC installiert','No está instalado en este PC','Non installato su questo PC','Не установлен на этом ПК'),
  only:words('Ce choix se fait dans l’application Windows.','This is chosen in the Windows app.','Das wählst du in der Windows-App.','Se elige en la aplicación de Windows.','Si sceglie nell’app per Windows.','Выбирается в приложении для Windows.'),failed:words('Ce logiciel n’a pas pu s’ouvrir.','This program could not be opened.','Dieses Programm konnte nicht geöffnet werden.','No se pudo abrir este programa.','Impossibile aprire questo programma.','Не удалось открыть программу.')}[k]);
-const runners={now:'',list:[]},runnerNames={viengine:'VI-Engine',vimp:'VI:MP',sixmp:'SixMP',sixm:'SixM'},runnersTold=()=>!!runners.told,engineMissing=()=>runnerApp()&&runnersTold()&&!runners.list.some(r=>r.id==='viengine'),runnerApp=()=>{const v=/ VIceLinkApp\/(\d+)\.(\d+)\.(\d+)/.exec(navigator.userAgent);return !!desktopApp&&!!v&&+v[1]*1e6+ +v[2]*1e3+ +v[3]>=1004025},runnerName=r=>runnerNames[r?.id]||r?.file?.replace(/\.exe$/i,'')||'';
+const runners={now:'',list:[]},runnerNames={viengine:'VI-Engine',darner:'Darner',larp:'Larp',vodka:'Vodka',clancy:'Clancy',tequila:'Tequila',leila:'Leila',oceandrive:'Ocean Drive',nerr:'Nerr',vesper:'Vesper',vimp:'VI:MP',sixmp:'SixMP',sixm:'SixM'},runnersTold=()=>!!runners.told,engineMissing=()=>runnerApp()&&runnersTold()&&!runners.list.some(r=>r.id==='viengine'),runnerApp=()=>{const v=/ VIceLinkApp\/(\d+)\.(\d+)\.(\d+)/.exec(navigator.userAgent);return !!desktopApp&&!!v&&+v[1]*1e6+ +v[2]*1e3+ +v[3]>=1004025},runnerName=r=>runnerNames[r?.id]||r?.file?.replace(/\.exe$/i,'')||'';
+// "Play", in the header: our own story mode first, then the programs found on this PC.
+const appSince=(a,b,c)=>{const v=/ VIceLinkApp\/(\d+)\.(\d+)\.(\d+)/.exec(navigator.userAgent);return !!desktopApp&&!!v&&+v[1]*1e6+ +v[2]*1e3+ +v[3]>=a*1e6+b*1e3+c};
+const plw=k=>({play:words('Jouer','Play','Spielen','Jugar','Gioca','Играть'),solo:words('Mode histoire','Story mode','Story-Modus','Modo historia','Modalità storia','Сюжет'),with:words('Avec quel logiciel ?','With which program?','Mit welchem Programm?','¿Con qué programa?','Con quale programma?','Через какую программу?'),
+ looks:words('Je cherche les autres portages sur ce PC…','Looking for the other ports on this PC…','Suche nach anderen Ports auf diesem PC…','Buscando los otros ports en este PC…','Cerco gli altri port su questo PC…','Ищу другие порты на этом ПК…'),missing:words('Ton portage n’est pas là ? Choisis son .exe.','Is yours missing? Choose its .exe.','Fehlt deiner? Wähle seine .exe.','¿Falta el tuyo? Elige su .exe.','Manca il tuo? Scegli il suo .exe.','Нет твоего? Выбери его .exe.'),
+ get:words('Télécharger un portage','Download a port','Port herunterladen','Descargar un port','Scarica un port','Скачать порт'),servers:words('Voir les serveurs','See the servers','Server ansehen','Ver los servidores','Vedi i server','Смотреть серверы'),
+ app:words('L’application Windows lance le jeu et reconnaît tes portages.','The Windows app starts the game and recognizes your ports.','Die Windows-App startet das Spiel und erkennt deine Ports.','La app de Windows abre el juego y reconoce tus ports.','L’app per Windows avvia il gioco e riconosce i tuoi port.','Приложение для Windows запускает игру и находит твои порты.'),
+ over:words('Pendant le jeu, Alt + 6 ouvre VIceLink par-dessus.','During the game, Alt + 6 opens VIceLink over it.','Im Spiel öffnet Alt + 6 VIceLink darüber.','Durante el juego, Alt + 6 abre VIceLink encima.','Durante il gioco, Alt + 6 apre VIceLink sopra.','Во время игры Alt + 6 открывает VIceLink поверх.')}[k]);
+function playDialog(){
+ const box=el('div','','play-box linked-box');
+ const ports=()=>{$('modal').close();serverPick.app='#ports';if(exploring==='play'){$('serverApps')?.replaceChildren();serversDraw()}else location.hash='play'};
+ box.draw=()=>{
+   box.replaceChildren();
+   if(!runnerApp()){const get=link(rw('get'),'/Vimp/Download/VIceLink-Setup.exe','primary'),more=button('',ports);more.append(icon('download'),el('span',plw('get')));return box.append(el('p',plw('app')),get,more)}
+   if(!runners.told)return box.append(loading());
+   const row=(r,own)=>{const line=el('div','','linked-row'+(own?' play-own':'')),text=el('span');text.append(el('b',own?'VI-Engine':runnerName(r)),el('small',own?plw('solo'):r.file));line.append(icon('pad'),text);
+     if(own&&engineMissing()){const get=link(sw('getIt'),'https://vimp.fr/','primary');get.prepend(icon('download'));line.append(get)}
+     else line.append(button(plw('play'),()=>{desktopApp.postMessage('RUNNER\tuse\t'+r.id);desktopApp.postMessage('RUNNER\tplay');$('modal').close()},'primary'));return line};
+   box.append(row({id:'viengine'},true));const others=runners.list.filter(r=>r.id!=='viengine');for(const r of others)box.append(row(r));
+   if(runners.looking)box.append(el('p',plw('looks'),'hint'));
+   const acts=el('div','','linked-tools'),pick=button(rw('pick'),()=>desktopApp.postMessage('RUNNER\tpick')),get=button(plw('get'),ports);acts.append(pick,get);box.append(el('p',plw('missing'),'hint'),acts);
+   if(appSince(1,4,27)&&others.length)box.append(el('p',plw('over'),'hint'))
+ };
+ if(runnerApp()){desktopApp.postMessage('RUNNERS');if(appSince(1,4,27)){runners.looking=true;desktopApp.postMessage('RUNNER\tfind')}}
+ show(plw('with'),box);box.draw()
+}
 function runnerOptions(page){
  const box=el('div','','linked-box');box.dataset.runners='1';page.append(box);
  box.draw=()=>{
@@ -4094,7 +4195,7 @@ function runnerOptions(page){
    const acts=el('div','','linked-tools');if(runners.now)acts.append(button(rw('play'),()=>desktopApp.postMessage('RUNNER\tplay'),'primary'));acts.append(button(rw('pick'),()=>desktopApp.postMessage('RUNNER\tpick')));box.append(acts)
  };
  box.draw();if(runnerApp())desktopApp.postMessage('RUNNERS');
- const more=el('section','','port-more');page.append(more);portsList().then(rows=>{if(!rows.length)return;const grid=el('div','','server-grid');grid.append(...rows.map(portCard));more.append(el('h3',pw('name')),el('p',pw('text'),'hint'),grid)}).catch(()=>{})
+ const more=el('section','','port-more');page.append(more);portsList().then(rows=>{if(!rows.length)return;const grid=el('div','','server-grid');grid.append(...rows.filter(p=>!p.multi).map(portCard));more.append(el('h3',pw('name')),el('p',pw('text'),'hint'),grid)}).catch(()=>{})
 }
 async function clubInvite(code){
  let c;try{c=await api('club?invite='+encodeURIComponent(code))}catch(e){notify(e.status===404?w('badInvite'):e.message);return false}
@@ -4122,10 +4223,10 @@ async function shrink(file,width,height,heavy,whole=false){
 }
 const clubTints=['#ff3d9a','#2de2ff','#a56bff','#ff8a4c','#ffd166','#5ff0ac','#5b8cff','#ff5d6c'];
 function clubForm(c,submit,send){
- const f={name:c?.name||'',about:c?.about||'',kind:c?.kind||'play',public:c?c.public:true,adult:!!c?.adult,color:c?.color||clubTints[0]},pic={};
+ const f={name:c?.name||'',about:c?.about||'',kind:c?.kind||'play',public:c?c.public:true,flags:[...c?.flags||[]],adult:!!c?.adult,color:c?.color||clubTints[0]},pic={};
  const page=el('form','','club-form'),left=el('div','','club-fields'),right=el('div','','club-side');
  const field=(title,...nodes)=>{const box=el('div','','account-field');box.append(el('b',title),...nodes);return box};
- const paintCard=()=>{const old=right.querySelector('.club-card'),card=clubCard({id:c?.id||0,version:c?.version||0,members:c?.members||1,online:c?.online||1,...f,icon:pic.icon===null?false:c?.icon,banner:pic.banner===null?false:c?.banner,iconUrl:pic.icon?.url,bannerUrl:pic.banner?.url});old?old.replaceWith(card):right.append(card)};
+ const paintCard=()=>{const old=right.querySelector('.club-card'),card=clubCard({id:c?.id||0,version:c?.version||0,members:c?.members||1,online:c?.online||1,...f,icon:pic.icon===null?false:c?.icon,banner:pic.banner===null?false:c?.banner,iconUrl:pic.icon?.url||c?.iconUrl,bannerUrl:pic.banner?.url||c?.bannerUrl});old?old.replaceWith(card):right.append(card)};
  const name=el('input');name.name='club';name.maxLength=40;name.minLength=2;name.required=true;name.value=f.name;name.placeholder=w('namePlace');name.oninput=()=>{f.name=name.value;paintCard()};
  const about=el('textarea');about.name='about';about.maxLength=300;about.rows=3;about.value=f.about;about.placeholder=w('aboutPlace');about.oninput=()=>{f.about=about.value;paintCard()};
  const choose=(options,key,cls)=>{const box=el('div','','choices '+(cls||''));for(const [value,build] of options){const b=button('',()=>{f[key]=value;for(const o of box.children)o.setAttribute('aria-pressed',String(o===b));paintCard()});build(b);b.setAttribute('aria-pressed',String(f[key]===value));box.append(b)}return box};
@@ -4137,11 +4238,16 @@ function clubForm(c,submit,send){
    const clear=ico(w('clear'),'remove',()=>{pic[key]=null;clear.hidden=true;paintCard()});clear.hidden=!c?.[key];
    const b=button('',()=>picker(async file=>{go.disabled=true;try{pic[key]=await shrink(file,width,height,key==='banner'&&(()=>page.isConnected));clear.hidden=false;paintCard()}catch(e){key==='icon'?badPic(2):badBig(e)}finally{go.disabled=false}},key==='banner'));b.append(icon('plus'),w(key));pictures.append(b,clear)
  }
- left.append(field(w('name'),name),field(w('about'),about),field(w('kind'),kinds),...(!c||c.role==='owner'?[field(w('who'),doors),toggleLine(ageWords('mark'),f.adult,on=>{f.adult=on;paintCard()},ageWords('markText'))]:[]),field(w('pictures'),pictures),field(w('colour'),colours));
+ const flagBox=el('div','','flag-pick'),drawFlags=()=>{
+   const more=el('select');more.append(new Option(flw('add'),''),...flagsSorted(flagCodes.filter(x=>!f.flags.includes(x))).map(x=>new Option(flagName(x),x)));more.setAttribute('aria-label',flw('add'));more.disabled=f.flags.length>2;
+   more.onchange=()=>{if(more.value){f.flags=[...f.flags,more.value];drawFlags();paintCard()}};
+   flagBox.replaceChildren(...f.flags.map(x=>{const b=button('',()=>{f.flags=f.flags.filter(y=>y!==x);drawFlags();paintCard()});b.title=w('clear');b.append(clubFlag(x),el('span',flagName(x)),icon('remove'));return b}),more)
+ };drawFlags();
+ left.append(field(w('name'),name),field(w('about'),about),field(w('kind'),kinds),field(flw('title'),flagBox,el('small',flw('hint'))),...(!c||c.role==='owner'?[field(w('who'),doors),toggleLine(ageWords('mark'),f.adult,on=>{f.adult=on;paintCard()},ageWords('markText'))]:[]),field(w('pictures'),pictures),field(w('colour'),colours));
  const go=el('button',submit,'primary');go.type='submit';right.append(el('b',w('preview')));paintCard();if(!c)right.append(el('p',w('starts'),'club-note'),el('p',words('Si aucun membre ne se connecte pendant 6 mois, la communauté est archivée : il faudra nous demander de la réactiver.','If no member signs in for 6 months, the community is archived: you will have to ask us to reopen it.','Wenn sich 6 Monate lang kein Mitglied anmeldet, wird die Community archiviert: Dann musst du uns um die Reaktivierung bitten.','Si ningún miembro se conecta en 6 meses, la comunidad se archiva: tendrás que pedirnos que la reactivemos.','Se nessun membro si collega per 6 mesi, la community viene archiviata: dovrai chiederci di riattivarla.','Если 6 месяцев никто из участников не заходит, сообщество уходит в архив: нужно будет попросить нас открыть его снова.'),'club-note'));right.append(go);
  page.append(left,right);
  page.onsubmit=async e=>{
-   e.preventDefault();go.disabled=true;const body={name:f.name.trim(),about:f.about.trim(),kind:f.kind,color:f.color};
+   e.preventDefault();go.disabled=true;const body={name:f.name.trim(),about:f.about.trim(),kind:f.kind,color:f.color};if(String(f.flags)!==String(c?.flags||[]))body.flags=f.flags;
    if(!c||c.role==='owner'){body.public=f.public;if(f.adult!==!!c?.adult)body.adult=f.adult}
    for(const key of ['icon','banner'])if(pic[key]!==undefined)body[key]=pic[key]?.data??null;
    try{await send(body)}catch(err){if(err.status===451)return ageGate(()=>send(body));notify(!c&&err.status===409?w('tooMany'):err.message)}finally{go.disabled=false}
@@ -4547,7 +4653,7 @@ function serverAdd(){
 // All the servers together (29/12/2026, the user): ours first, then everybody's, the fullest first; a search and one button a project.
 let vimpRows=null,otherData={projects:[],servers:[]},serversShown=30;const serverPick={app:'',q:''};
 // A project without any server to show has no place in the list (29/12/2026, the user).
-async function otherServersList(serial){const r=await fetch('/api/other-servers');if(!r.ok)return;const got=await r.json();got.projects=got.projects.filter(p=>got.servers.some(s=>s.app===p.app));otherData=got;if(serverPick.app&&!['VIMP','#ports'].includes(serverPick.app)&&!got.projects.some(p=>p.app===serverPick.app))serverPick.app='';if(serial===playSerial)serversDraw()}
+async function otherServersList(serial){const r=await fetch('/api/other-servers');if(!r.ok)return;const got=await r.json();got.projects=got.projects.filter(p=>got.servers.some(s=>s.app===p.app));otherData=got;if(serverPick.app&&!['VIMP','#ports'].includes(serverPick.app)&&!got.projects.some(p=>p.app===serverPick.app))serverPick.app='';await portsList().catch(()=>{});if(serial===playSerial)serversDraw()}
 const noBanner=new Map();
 function serverCard(s){
  const port=s.address?.split(':')[1],box=el('article','','server-card'),head=el('div','','server-head'),name=el('b',s.name),line=el('div','','server-line'),foot=el('div','','server-foot'),full=s.maxPlayers>0&&s.players>=s.maxPlayers,copy=async()=>{await navigator.clipboard.writeText(s.address);notify(sw('copied'))};
@@ -4557,7 +4663,7 @@ function serverCard(s){
  line.append(el('span',s.app||'VIMP','server-app'));if(s.ok===false)line.append(el('span',sw('waits'),'server-port'));
  if(s.country&&/^[A-Z]{2}$/.test(s.country))line.append(el('span',s.country));if(s.mode)line.append(el('span',s.mode));if(port)line.append(el('span','Port '+port));if(Number.isFinite(s.relayPingMs))line.append(el('span',s.relayPingMs+' ms'));
  if(s.other){
-   if(s.join)foot.append(button(w('join'),()=>{notify(sw('theirOpening'));location.href=s.join},'primary'),ico(sw('copy'),'copy',copy));foot.append(out(sw('getIt'),s.release,s.join?'':'primary'));foot.lastChild.title=sw('getIt')+' '+s.app
+   if(s.join)foot.append(button(w('join'),()=>{notify(sw('theirOpening'));location.href=s.join},'primary'),ico(sw('copy'),'copy',copy));const theirs=portRows?.find(p=>p.multi&&p.name===s.app);foot.append(out(sw('getIt'),theirs?.files?.length===1?theirs.files[0].url:s.release,s.join?'':'primary'));foot.lastChild.title=sw('getIt')+' '+s.app
  }else{
    // Our servers need VI-Engine: the app knows whether this PC has it, a browser does not. The button always takes the version that is on the site.
    const setup=()=>{const a=out(sw('getIt'),'https://vimp.fr/',engineMissing()?'primary':'');a.removeAttribute('target');a.title=sw('getIt')+' VI-Engine';return a};
@@ -4575,19 +4681,25 @@ function serverCard(s){
 // on this device: a newer one says "update".
 let portRows=null;
 const portsTaken=()=>{try{return JSON.parse(localStorage.getItem('vl-ports'))||{}}catch{return {}}};
-const pw=k=>({name:words('Portages','Ports','Ports','Ports','Port','Порты'),text:words('Le logiciel qui fait tourner le jeu sur PC. Chacun est fait par son auteur : le bouton ouvre sa page, avec sa dernière version.','The program that runs the game on a PC. Each one is made by its author: the button opens its page, with its last version.','Das Programm, das das Spiel auf dem PC ausführt. Jedes stammt von seinem Autor: Der Knopf öffnet dessen Seite mit der neuesten Version.','El programa que hace funcionar el juego en PC. Cada uno es de su autor: el botón abre su página, con su última versión.','Il programma che fa girare il gioco su PC. Ognuno è del suo autore: il pulsante apre la sua pagina, con l’ultima versione.','Программа, которая запускает игру на ПК. У каждой свой автор: кнопка открывает его страницу с последней версией.'),
+const pw=k=>({page:words('Sa page','Its page','Seite','Su página','La sua pagina','Страница'),name:words('Portages','Ports','Ports','Ports','Port','Порты'),text:words('Le logiciel qui fait tourner le jeu sur PC. Chacun est fait par son auteur : le bouton prend sa dernière version chez lui. Un .zip se décompresse, puis « Jouer » le retrouve.','The program that runs the game on a PC. Each one is made by its author: the button takes its last version from them. Unzip a .zip, then “Play” finds it.','Das Programm, das das Spiel auf dem PC ausführt. Jedes stammt von seinem Autor: Der Knopf öffnet dessen Seite mit der neuesten Version.','El programa que hace funcionar el juego en PC. Cada uno es de su autor: el botón abre su página, con su última versión.','Il programma che fa girare il gioco su PC. Ognuno è del suo autore: il pulsante apre la sua pagina, con l’ultima versione.','Программа, которая запускает игру на ПК. У каждой свой автор: кнопка открывает его страницу с последней версией.'),
  update:words('Mettre à jour','Update','Aktualisieren','Actualizar','Aggiorna','Обновить'),again:words('Retélécharger','Download again','Erneut laden','Descargar de nuevo','Scarica di nuovo','Скачать снова'),taken:words('Déjà téléchargé','Already downloaded','Schon geladen','Ya descargado','Già scaricato','Уже скачано'),fresh:words('Nouvelle version','New version','Neue Version','Nueva versión','Nuova versione','Новая версия'),
  off:words('La liste des portages ne répond pas. Réessaie dans un instant.','The list of ports does not answer. Try again in a moment.','Die Liste der Ports antwortet nicht. Versuch es gleich noch einmal.','La lista de ports no responde. Inténtalo en un momento.','La lista dei port non risponde. Riprova tra poco.','Список портов не отвечает. Попробуй чуть позже.')}[k]);
 async function portsList(){if(!portRows){const r=await fetch('/api/ports');if(!r.ok)throw Error();const rows=await r.json();if(rows.length)portRows=rows}return portRows||[]}
+function portGet(p,cls){
+ const f=p.files?.[0],a=link('',f&&p.files.length===1?f.url:p.url,cls);a.target='_blank';a.rel='noopener noreferrer nofollow';a.classList.add('server-site');return a
+}
 function portCard(p){
  const box=el('article','','server-card small port-card'),head=el('div','','server-head'),line=el('div','','server-line'),foot=el('div','','server-foot'),had=portsTaken()[p.name],newer=!!had&&had!==p.version;
  head.append(el('b',p.name));line.append(el('span',p.version,'server-app'));if(p.date)line.append(el('span',new Date(p.date+'T12:00').toLocaleDateString(locale)));if(p.cards)line.append(el('span',p.cards));
- const get=link(newer?pw('update'):had?pw('again'):t('Télécharger'),p.url);get.target='_blank';get.rel='noopener noreferrer nofollow';get.classList.add('server-site');if(!had||newer)get.classList.add('primary');
- get.onclick=()=>{const all=portsTaken();all[p.name]=p.version;keep('vl-ports',JSON.stringify(all));setTimeout(()=>{if(box.isConnected)box.replaceWith(portCard(p))},300)};
- foot.append(get);box.append(head,line);if(had)box.append(el('p',newer?pw('fresh')+' · '+had+' → '+p.version:pw('taken')));box.append(foot);return box
+ // The file itself when its author gives one for Windows; one button for each make of card when they differ.
+ const taken=()=>{const all=portsTaken();all[p.name]=p.version;keep('vl-ports',JSON.stringify(all));setTimeout(()=>{if(box.isConnected)box.replaceWith(portCard(p))},300)},files=p.files||[];
+ if(files.length>1)for(const f of files){const a=link(f.card,f.url,!had||newer?'primary':'');a.target='_blank';a.rel='noopener noreferrer nofollow';a.classList.add('server-site');a.title=f.name+' · '+sizeText(f.size);a.onclick=taken;foot.append(a)}
+ else{const get=portGet(p,!had||newer?'primary':'');get.textContent=newer?pw('update'):had?pw('again'):t('Télécharger');if(files[0])get.title=files[0].name+' · '+sizeText(files[0].size);get.onclick=taken;foot.append(get)}
+ if(files.length){const page=link(pw('page'),p.url);page.target='_blank';page.rel='noopener noreferrer nofollow';page.classList.add('server-site');foot.append(page)}
+box.append(head,line);if(had)box.append(el('p',newer?pw('fresh')+' · '+had+' → '+p.version:pw('taken')));box.append(foot);return box
 }
 function portsDraw(grid){
- if(portRows)return grid.replaceChildren(el('p',pw('text'),'server-note wide'),...portRows.map(portCard));
+ if(portRows)return grid.replaceChildren(el('p',pw('text'),'server-note wide'),...portRows.filter(p=>!p.multi).map(portCard));
  grid.replaceChildren(loading());portsList().catch(()=>[]).then(rows=>{if(!grid.isConnected||serverPick.app!=='#ports')return;rows.length?portsDraw(grid):grid.replaceChildren(el('p',pw('off'),'club-empty'))})
 }
 function serversDraw(){
@@ -4898,7 +5010,9 @@ function clipForm(){
 }
 // The mods in the game on this PC. Only the Windows app and the launcher can touch them (src/common/mods.inc): the page asks,
 // they check the file again, put it in Content\\mods\\<name> and say what is there. An older one never answers: no button.
-const modHost=window.chrome?.webview,modGame={there:false,live:false,saves:false,list:[],getting:null,percent:0,serves:false};
+const modHost=window.chrome?.webview,modGame={there:false,live:false,saves:false,list:[],getting:null,percent:0,serves:false,asks:false};let modWaits=null;
+const folderWords={ask:()=>words('VI-Engine n’est pas sur ce PC. Choisis le dossier « mods » du logiciel qui lance ton jeu : VIceLink y mettra ce mod.','VI-Engine is not on this PC. Choose the “mods” folder of the program that runs your game: VIceLink will put this mod there.','VI-Engine ist nicht auf diesem PC. Wähle den Ordner „mods“ des Programms, das dein Spiel startet: VIceLink legt den Mod dort ab.','VI-Engine no está en este PC. Elige la carpeta «mods» del programa que abre tu juego: VIceLink pondrá ahí este mod.','VI-Engine non è su questo PC. Scegli la cartella «mods» del programma che avvia il gioco: VIceLink metterà lì questa mod.','VI-Engine нет на этом ПК. Выбери папку «mods» программы, которая запускает игру: VIceLink положит мод туда.'),
+ change:()=>words('Changer le dossier mods','Change the mods folder','Mods-Ordner ändern','Cambiar la carpeta mods','Cambia la cartella mods','Сменить папку mods')};
 const serverWords={go:()=>words('Installer dans mon serveur','Install in my server','In meinen Server installieren','Instalar en mi servidor','Installa nel mio server','Установить на мой сервер'),where:()=>words('Choisir un autre serveur','Choose another server','Anderen Server wählen','Elegir otro servidor','Scegli un altro server','Выбрать другой сервер'),
  done:x=>words('Installé dans resources : '+x+'. Redémarre le serveur, ou tape « ensure '+x.split(', ')[0]+' » dans sa console.','Installed in resources: '+x+'. Restart the server, or type “ensure '+x.split(', ')[0]+'” in its console.','In resources installiert: '+x+'. Starte den Server neu oder gib „ensure '+x.split(', ')[0]+'“ in seine Konsole ein.','Instalado en resources: '+x+'. Reinicia el servidor o escribe «ensure '+x.split(', ')[0]+'» en su consola.','Installato in resources: '+x+'. Riavvia il server o scrivi «ensure '+x.split(', ')[0]+'» nella sua console.','Установлено в resources: '+x+'. Перезапусти сервер или введи «ensure '+x.split(', ')[0]+'» в его консоли.'),
  help:()=>words('L’application VIceLink le met toute seule dans resources et ajoute sa ligne « ensure » à server.cfg (une copie est gardée). Tu peux aussi le télécharger.','The VIceLink app puts it in resources by itself and adds its “ensure” line to server.cfg (a copy is kept). You can also download it.','Die VIceLink-App legt es selbst in resources ab und ergänzt die „ensure“-Zeile in server.cfg (eine Kopie bleibt). Du kannst es auch herunterladen.','La app de VIceLink lo pone sola en resources y añade su línea «ensure» a server.cfg (se guarda una copia). También puedes descargarlo.','L’app VIceLink lo mette da sola in resources e aggiunge la riga «ensure» a server.cfg (ne resta una copia). Puoi anche scaricarlo.','Приложение VIceLink само положит его в resources и добавит строку «ensure» в server.cfg (копия сохраняется). Можно и просто скачать.'),
@@ -4910,7 +5024,8 @@ const modHere=m=>modGame.list.find(x=>x.id===String(m.id));
 const modRedraw=()=>{for(const n of document.querySelectorAll('[data-mod]'))n.modDraw?.();if(exploring==='mods'){const known=$('explore').dataset.game;if(known!==String(modGame.there)){delete $('explore').dataset.drawn;modsPage()}else if(modLook.show==='game')modList()}};
 modHost?.addEventListener('message',e=>{
  const [what,...p]=String(e.data).split('\t');
- if(what==='MODS'){modGame.there=p[0]==='1';modGame.live=p[1]?.[0]==='1';modGame.saves=!!p[1]?.includes('s');modGame.serves=!!p[1]?.includes('r');modGame.list=p.slice(2).map(x=>{const [on,type,id,version,name,folder]=x.split('|');return {on:on==='1',type,id,version,name,folder}});modRedraw()}
+ if(what==='MODS'){modGame.there=p[0]==='1';modGame.live=p[1]?.[0]==='1';modGame.saves=!!p[1]?.includes('s');modGame.serves=!!p[1]?.includes('r');modGame.asks=!!p[1]?.includes('m');modGame.list=p.slice(2).map(x=>{const [on,type,id,version,name,folder]=x.split('|');return {on:on==='1',type,id,version,name,folder}});modRedraw();if(modWaits&&modGame.there){const m=modWaits;modWaits=null;modInstall(m)}}
+ if(what==='MODSET'&&['folder','nofolder'].includes(p[0])){if(p[0]==='nofolder')modWaits=null;return}
  if(what==='MODSET'&&p[0]==='noserver')notify(serverWords.noserver());else if(what==='MODSET'&&p[0]!=='ok')notify(mw(p[0]==='game'&&modGame.list.some(x=>x.type==='save')?'closeGame':modBad[p[0]]||'badDisk'));
  if(what==='MODGET'){
    if(/^\d+$/.test(p[1])){if(modGame.getting?.id===Number(p[0]))modGame.percent=Number(p[1]);return modRedraw()}
@@ -4932,6 +5047,7 @@ const needWords={title:()=>words('Mods requis','Required mods','Benötigte Mods'
 let modQueue=[];
 const modMissing=m=>(m.needs||[]).filter(n=>n.plays&&n.plays!=='save'&&!(modHere(n)?.on&&modHere(n).version===n.version));
 function modInstall(m){
+ if(!m.serves&&!modGame.there&&modGame.asks){if(confirm(folderWords.ask())){modWaits=m;modHost.postMessage('MOD\tfolder')}return}
  if(modGame.getting||m.plays==='save'&&!confirm(mw('saveAsk',m.name)))return;
  const first=m.serves||!modGame.there?[]:modMissing(m);for(const n of first){const here=modHere(n);if(here&&!here.on)modSwitch(here,true)}
  modQueue=[...first.filter(n=>modHere(n)?.version!==n.version),m];modNext()
@@ -4949,7 +5065,7 @@ function modButtons(m){
    if(m.serves){
      if(!modGame.serves||m.status!=='online')return;const busy=modGame.getting?.id===m.id,b=button('',e=>{e.stopPropagation();modInstall(m)},'primary');b.textContent=busy?mw('installing')+' · '+modGame.percent+' %':serverWords.go();b.disabled=!!modGame.getting;box.append(b);return
    }
-   if(!modGame.there||!m.plays||m.status!=='online'||m.plays==='save'&&!modGame.saves)return;
+   if(!modGame.there&&!(modGame.asks&&m.plays==='asi')||!m.plays||m.status!=='online'||m.plays==='save'&&!modGame.saves)return;
    const here=modHere(m),add=(key,fn,cls)=>{const b=button('',e=>{e.stopPropagation();fn()},cls);b.textContent=mw(key);box.append(b);return b};
    if(modGame.getting?.id===m.id){const b=add('installing',()=>{},'primary');b.disabled=true;b.textContent+=' · '+modGame.percent+' %';return}
    if(!here)return void(add('install',()=>modInstall(m),'primary').disabled=!!modGame.getting);
@@ -4960,7 +5076,7 @@ function modButtons(m){
 }
 const saveBack=()=>{if(confirm(mw('saveBackAsk')))modHost.postMessage('MOD\tdrop\t@save')};
 function modInGame(grid){
- const box=el('div','','mod-mine'),open=button('',()=>modHost.postMessage('MOD\topen'));open.append(icon('box'),mw('folder'));box.append(el('p',mw('gameText'),'club-note'),open);
+ const box=el('div','','mod-mine'),open=button('',()=>modHost.postMessage('MOD\topen'));open.append(icon('box'),mw('folder'));box.append(el('p',mw('gameText'),'club-note'),open);if(modGame.asks)box.append(button(folderWords.change(),()=>modHost.postMessage('MOD\tfolder')));
  for(const here of modGame.list){
    if(here.type==='save'){const row=el('div','','club-row'),text=el('span'),b=button('',saveBack,'primary');b.textContent=mw('saveBack');text.append(el('b',here.name),el('small',mw('saveNow')));row.append(icon('box'),text,b);box.append(row);continue}
    const row=el('div','','club-row'),text=el('span'),on=button('',()=>modSwitch(here,!here.on),'mod-switch');on.textContent=mw(here.on?'isOn':'isOff');on.title=mw(here.on?'turnOff':'turnOn');on.setAttribute('aria-pressed',String(here.on));
@@ -5081,7 +5197,7 @@ function modDetail(m){
    if(m.inside.risky.length){const warn=el('div','','mod-risky'),names=el('ul');for(const name of m.inside.risky)names.append(el('li',name));warn.append(el('b',mw('risky',m.inside.risky.length)),names);page.append(warn)}
    page.append(box)
  }
- if(m.status==='online'&&(m.plays&&modGame.there||m.serves&&modGame.serves))acts.append(modButtons(m));
+ if(m.status==='online'&&(m.plays&&(modGame.there||modGame.asks)||m.serves&&modGame.serves))acts.append(modButtons(m));
  if(m.size){const get=el('a','','as-button'+(m.plays&&modGame.there||m.serves&&modGame.serves?'':' primary'));get.href=mediaBase+'mod-file?id='+m.id;get.setAttribute('download','');get.textContent=t('Télécharger')+' · '+sizeText(m.size);acts.append(get)}
  if(m.sum&&(review||own)){const check=el('a','VirusTotal ↗','as-button');check.href='https://www.virustotal.com/gui/file/'+m.sum;check.target='_blank';check.rel='noopener noreferrer';acts.append(check)}
  if(own&&m.status==='online'){const next=button('',()=>modForm(m));next.textContent=mw('update');acts.append(next)}
@@ -5194,6 +5310,7 @@ function gameRuns(exe){askBook().then(by=>{const to=by.get(exe)||'';gameExe=exe;
 if(desktopApp)setTimeout(()=>askBook().then(by=>by.size&&desktopApp.postMessage('GAMES\t'+[...by.keys()].join('|'))),4000);
 // The pictures of the people and the communities stay on this device (vl-sw.js). Another account, or nobody any more: they go.
 const dropPictures=()=>globalThis.caches?.delete('vl-pictures-1').catch(()=>{});
+if(desktopApp)$('legal').hidden=true;   // in the app: Options > Application
 async function keepPictures(){
  if(fromKept||!navigator.serviceWorker)return;
  const who=String(state.user?.id??'');
@@ -5299,6 +5416,7 @@ async function init(){
  live.addEventListener('maintenance',()=>location.reload());
  live.addEventListener('read',updateUnread);
  live.addEventListener('map',e=>{const {waiting}=JSON.parse(e.data);if(waiting!==undefined&&state.user?.role==='admin'){state.mapWaiting=waiting;bandDrawn='';rooms()}if(exploring==='map')$('explore').mapAgain?.()});
+ live.addEventListener('favs',e=>{state.user.favs=JSON.parse(e.data).favs});
  live.addEventListener('order',e=>{const {order}=JSON.parse(e.data);if(JSON.stringify(order)!==JSON.stringify(state.user.order)&&!pendingOrder){state.user.order=order;seatsDrawn=bandDrawn='';rooms()}});
  live.addEventListener('change',e=>{if(clipOpen&&exploring==='clips'&&/^\{"room":"clips"/.test(e.data))$('explore').clipAgain?.().catch(()=>{});
    const change=JSON.parse(e.data),{post}=change,mine=change.author===state.user?.id,here=change.room===room;
