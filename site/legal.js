@@ -9,7 +9,7 @@ let site=null;
 try{const r=await fetch('/api/visocial/site',{cache:'no-store'});if(r.ok)site=await r.json()}catch{}
 function draw(){
  const L=(fr,en)=>language==='fr'?fr:en,g=site?.legal||{};
- document.documentElement.lang=language;document.title=L('Mentions légales, conditions et confidentialité','Legal notice, terms and privacy')+' · VIMP';
+ document.documentElement.lang=language;document.title=L('Mentions légales, conditions et confidentialité','Legal notice, terms and privacy')+' · VIceLink';
  const lang=document.getElementById('lang');lang.textContent=language==='fr'?'English':'Français';lang.onclick=()=>{language=language==='fr'?'en':'fr';draw()};
  const list=(...items)=>el('ul','',...items.filter(Boolean).map(i=>typeof i==='string'?el('li',i):el('li','',el('b',i[0]+' : '),i[1])));
  const mail=()=>{if(!g.email)return el('span',L('adresse bientôt publiée ici','address soon published here'));const a=el('a',g.email);a.href='mailto:'+g.email;return a};
@@ -28,7 +28,7 @@ function draw(){
  page.replaceChildren(
   el('h1',L('Mentions légales, conditions et confidentialité','Legal notice, terms and privacy')),
   el('h2',L('Qui édite ce site','Who publishes this site')),...who,line(L('Contact : ','Contact: ')),
-  el('p',L('VIMP est un projet communautaire indépendant. Il n’est ni affilié ni approuvé par Rockstar Games ou Take-Two Interactive.','VIMP is an independent community project. It is not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.')),
+  el('p',L('VIceLink est un projet communautaire indépendant. Il n’est ni affilié ni approuvé par Rockstar Games ou Take-Two Interactive.','VIceLink is an independent community project. It is not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.')),
   el('h2',L('Tes données','Your data')),
   el('p',L('Tu peux visiter le site sans compte. Avec un compte VIceLink, voici ce qui est enregistré :','You can visit the site without an account. With a VIceLink account, this is what is stored:')),
   list([L('Compte','Account'),L('ton pseudo, une empreinte de ton adresse e-mail (l’adresse elle-même n’est pas gardée) et ton mot de passe sous forme chiffrée, illisible pour nous.','your username, a fingerprint of your e-mail address (the address itself is not kept) and your password in a scrambled form that we cannot read.')],

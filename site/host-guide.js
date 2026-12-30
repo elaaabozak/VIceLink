@@ -1,10 +1,10 @@
-// How to create a VIMP server with its VIceLink key. One text for the site's wiki and for VIceLink.
+// How to create a VIceLink server with its VIceLink key. One text for the site's wiki and for VIceLink.
 // Languages: fr, en, de, es, it, ru. Code lines are the same everywhere. Never put a real key here.
 const hostGuide={
  zip:'/Vimp/Download/VIMP-Dedicated-Server-1.4.4.zip',
  cfg:'visocial_key = vi_...\nport = 30120\nmax_players = 32\npublic = 1\npassword =\nadmins = ',
  firewall:'netsh advfirewall firewall add rule name="VIMP" dir=in action=allow protocol=TCP localport=30120',
- fr:{title:'Créer son serveur',intro:'Un serveur VIMP tourne sur ton PC ou sur une machine louée, sans les fichiers du jeu. Une clé gratuite relie ce serveur à ton compte VIceLink.',
+ fr:{title:'Créer son serveur',intro:'Un serveur VIceLink tourne sur ton PC ou sur une machine louée, sans les fichiers du jeu. Une clé gratuite relie ce serveur à ton compte VIceLink.',
   need:'Il faut Windows 10, 11 ou Windows Server 2016 et plus, en 64 bits. Sous Linux, le serveur fonctionne avec Wine.',
   steps:[
    ['Crée ton compte VIceLink','Le compte est gratuit. Il sert à jouer en ligne et à gérer tes serveurs.','Ouvrir VIceLink'],
@@ -25,7 +25,7 @@ const hostGuide={
    ['STARTUP REFUSED … max_players','max_players dépasse la limite de ton compte. Baisse la valeur dans server.cfg.'],
    ['12175','Windows refuse la connexion HTTPS. Installe les mises à jour et vérifie la prise en charge de TLS 1.3.'],
    ['Absent de la liste','Vérifie public = 1 et l’ouverture du port TCP, puis attends environ 30 secondes.']]},
- en:{title:'Create your server',intro:'A VIMP server runs on your PC or on a rented machine, without the game files. A free key links the server to your VIceLink account.',
+ en:{title:'Create your server',intro:'A VIceLink server runs on your PC or on a rented machine, without the game files. A free key links the server to your VIceLink account.',
   need:'You need 64-bit Windows 10, 11, or Windows Server 2016 or later. On Linux, the server runs under Wine.',
   steps:[
    ['Create your VIceLink account','The account is free. You use it to play online and to manage your servers.','Open VIceLink'],
@@ -67,7 +67,7 @@ const hostGuide={
    ['STARTUP REFUSED … max_players','max_players liegt über dem Limit deines Kontos. Senke den Wert in server.cfg.'],
    ['12175','Windows lehnt die HTTPS-Verbindung ab. Installiere Updates und prüfe TLS 1.3.'],
    ['Fehlt in der Liste','Prüfe public = 1 und den TCP-Port und warte etwa 30 Sekunden.']]},
- es:{title:'Crear tu servidor',intro:'Un servidor VIMP funciona en tu PC o en una máquina alquilada, sin los archivos del juego. Una clave gratuita lo vincula a tu cuenta VIceLink.',
+ es:{title:'Crear tu servidor',intro:'Un servidor VIceLink funciona en tu PC o en una máquina alquilada, sin los archivos del juego. Una clave gratuita lo vincula a tu cuenta VIceLink.',
   need:'Necesitas Windows 10, 11 o Windows Server 2016 o posterior de 64 bits. En Linux funciona con Wine.',
   steps:[
    ['Crea tu cuenta VIceLink','La cuenta es gratuita. Sirve para jugar en línea y gestionar tus servidores.','Abrir VIceLink'],
@@ -88,7 +88,7 @@ const hostGuide={
    ['STARTUP REFUSED … max_players','max_players supera el límite de tu cuenta. Reduce el valor en server.cfg.'],
    ['12175','Windows rechaza la conexión HTTPS. Instala las actualizaciones y comprueba TLS 1.3.'],
    ['No aparece en la lista','Comprueba public = 1 y el puerto TCP, y espera unos 30 segundos.']]},
- it:{title:'Creare il tuo server',intro:'Un server VIMP gira sul tuo PC o su una macchina a noleggio, senza i file del gioco. Una chiave gratuita lo collega al tuo account VIceLink.',
+ it:{title:'Creare il tuo server',intro:'Un server VIceLink gira sul tuo PC o su una macchina a noleggio, senza i file del gioco. Una chiave gratuita lo collega al tuo account VIceLink.',
   need:'Serve Windows 10, 11 o Windows Server 2016 e successivi a 64 bit. Su Linux il server funziona con Wine.',
   steps:[
    ['Crea il tuo account VIceLink','L’account è gratuito. Serve per giocare online e gestire i tuoi server.','Apri VIceLink'],
@@ -109,7 +109,7 @@ const hostGuide={
    ['STARTUP REFUSED … max_players','max_players supera il limite del tuo account. Riduci il valore in server.cfg.'],
    ['12175','Windows rifiuta la connessione HTTPS. Installa gli aggiornamenti e verifica TLS 1.3.'],
    ['Assente dall’elenco','Controlla public = 1 e la porta TCP, poi attendi circa 30 secondi.']]},
- ru:{title:'Как создать свой сервер',intro:'Сервер VIMP работает на вашем ПК или арендованной машине без файлов игры. Бесплатный ключ связывает его с аккаунтом VIceLink.',
+ ru:{title:'Как создать свой сервер',intro:'Сервер VIceLink работает на вашем ПК или арендованной машине без файлов игры. Бесплатный ключ связывает его с аккаунтом VIceLink.',
   need:'Нужна 64-битная Windows 10, 11 или Windows Server 2016 и новее. В Linux сервер работает через Wine.',
   steps:[
    ['Создайте аккаунт VIceLink','Аккаунт бесплатный. Он нужен для сетевой игры и управления серверами.','Открыть VIceLink'],
