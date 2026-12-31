@@ -1,7 +1,7 @@
 // How to create a VIceLink server with its VIceLink key. One text for the site's wiki and for VIceLink.
 // Languages: fr, en, de, es, it, ru. Code lines are the same everywhere. Never put a real key here.
 const hostGuide={
- zip:'/Vimp/Download/VIMP-Dedicated-Server-1.5.0.zip',
+ zip:'/Vimp/Download/VIMP-Dedicated-Server-1.5.1.zip',
  cfg:'visocial_key = vi_...\nport = 30120\nmax_players = 32\npublic = 1\npassword =\nadmins = ',
  firewall:'netsh advfirewall firewall add rule name="VIceLink" dir=in action=allow protocol=TCP localport=30120',
  fr:{title:'Créer son serveur',intro:'Un serveur VIceLink tourne sur ton PC ou sur une machine louée, sans les fichiers du jeu. Une clé gratuite relie ce serveur à ton compte VIceLink.',

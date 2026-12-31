@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import gameList from './games.mjs';
 import modShelf,{bigShelf,bigRef,dmShelf} from './modshelf.mjs';
 import linkShelf from './links.mjs';
+import botShelf,{botActions} from './bots.mjs';
 
 const localKey=new URL('./visocial-giphy.key',import.meta.url);
 const keyFile=existsSync(new URL('./www/index.html',import.meta.url))&&existsSync(localKey)
@@ -398,6 +399,9 @@ export function eraseAccount(conn,id){
   // A backup from before does not have these tables.
   const has=name=>conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
   if(has('dm_keys'))run('DELETE FROM dm_keys WHERE uid=?',id);
+  if(has('dm_reactions'))run('DELETE FROM dm_reactions WHERE uid=?',id);
+  // The bots of somebody go with them.
+  if(has('bots')){for(const b of conn.prepare('SELECT uid FROM bots WHERE owner=?').all(id))if(b.uid!==id)eraseAccount(conn,b.uid);run('DELETE FROM bots WHERE uid=?',id)}
   if(has('friends'))run('DELETE FROM friends WHERE a=? OR b=?',id,id);
   if(has('home_members')){run('DELETE FROM home_members WHERE uid=?',id);homeKept=undefined}
   for(const table of ['sessions','covers','seen','profiles','restrictions','reactions','suggestions','panel_team','play_stats','game_time','game_icons','story_done','play_keys','benches','benches_day','bench_kept','ages','hand_servers','visited','looks','server_plans','hosts'])run(`DELETE FROM ${table} WHERE uid=?`,id);
@@ -1001,7 +1005,7 @@ function findInvite(value){
 // Communities for adults (29/12/2026, the user): never on the Communities page nor among the lobbies, opened to adults alone. `level`: 1 said 18
 // or over, 2 checked by a certified service (none is connected yet), -1 said younger. In France saying it is not enough. Only that is kept,
 // never the date of birth.
-const adultOk=user=>{if(user?.role==='admin')return true;const a=user&&sql('SELECT level,france FROM ages WHERE uid=?').get(user.id);return !!a&&(a.level===2||a.level===1&&!a.france)};
+const adultOk=user=>{if(user?.role==='admin'||user?.bot)return true;const a=user&&sql('SELECT level,france FROM ages WHERE uid=?').get(user.id);return !!a&&(a.level===2||a.level===1&&!a.france)};
 function sayAge(user,{birth,country,zone}){
   limit('age'+user.id,5,86400000);const was=sql('SELECT level,ts FROM ages WHERE uid=?').get(user.id),now=new Date();
   if(was?.level===2)return {ok:true};
@@ -1463,6 +1467,11 @@ const isFilm=mime=>!!mime?.startsWith('video/');
 let dmFilesKept;const dmFiles=()=>dmFilesKept??=(db(),dmShelf({sql,folder:process.env.VIMP_VISOCIAL_DATA||'data',check,limit}));
 const shelf=()=>shelfKept??=(db(),modShelf({sql,directoryGames,folder:process.env.VIMP_VISOCIAL_DATA||'data',check,limit,plain,imageData,staff,note,
   tell(uid){for(const s of streams)if(s.user.id===uid||staff(s.user))emit(s,'mods',modNews(s.user))}}));
+let botsKept;const bots=()=>botsKept??=(db(),botShelf({sql,digest,token,check,limit,plain,imageData,clubOf,clubCan,clubRole,clubOpen,writable,joinsHome,
+  homeRooms:user=>settings().rooms.filter(r=>sees(user,r.id)),leavesHome(uid){sql('DELETE FROM home_members WHERE uid=?').run(uid);homeKept=undefined;presence()},
+  joins(club,uid){sql("INSERT INTO club_members VALUES(?,?,'member',?)").run(club.id,uid,Date.now());for(const r of club.rooms)if(!r.cap)sql(`INSERT OR REPLACE INTO seen SELECT ?,?,${r.forum?'coalesce(topic,id)':0},coalesce(max(id),0) FROM posts WHERE room=? ${r.forum?'GROUP BY coalesce(topic,id)':''}`).run(uid,r.id,r.id);tellMember(club,uid)},
+  outs(club,uid){outOfClub(club,uid);tellMember(club,uid)},drops(uid){for(const s of [...streams])if(s.user.id===uid)drop(s)},
+  erase(uid){db().exec('BEGIN IMMEDIATE');try{eraseAccount(db(),uid);db().exec('COMMIT')}catch(e){db().exec('ROLLBACK');throw e}clubs.clear();dmFiles().forget(uid)},changed(){looksKept=undefined}}));
 const modNews=user=>({waiting:staff(user)?shelf().waiting():0,news:shelf().news(user.id)});
 const roomToken=()=>randomBytes(4).toString('hex');
 const token=()=>randomBytes(32).toString('base64url');
@@ -1493,6 +1502,10 @@ function db(){
       CREATE TABLE IF NOT EXISTS dm_keys(id INTEGER PRIMARY KEY AUTOINCREMENT,uid INTEGER NOT NULL,pub TEXT NOT NULL,box TEXT NOT NULL,salt TEXT NOT NULL,ts INTEGER);
       CREATE INDEX IF NOT EXISTS dm_key_of ON dm_keys(uid,id);
       CREATE TABLE IF NOT EXISTS dm_blocks(uid INTEGER,peer INTEGER,PRIMARY KEY(uid,peer));
+      -- The reactions of one person to a private message, encrypted like the message: the site knows there are some, not which.
+      CREATE TABLE IF NOT EXISTS dm_reactions(message INTEGER,uid INTEGER,body TEXT NOT NULL,PRIMARY KEY(message,uid)) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS clean_dm_reactions AFTER DELETE ON direct_messages BEGIN DELETE FROM dm_reactions WHERE message=OLD.id; END;
+      CREATE TABLE IF NOT EXISTS bots(uid INTEGER PRIMARY KEY,owner INTEGER NOT NULL,hash TEXT UNIQUE NOT NULL,about TEXT NOT NULL DEFAULT '',public INTEGER NOT NULL DEFAULT 0,commands TEXT NOT NULL DEFAULT '[]',used INTEGER,ts INTEGER);
       CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT,uid INTEGER,body TEXT,ts INTEGER);
       CREATE INDEX IF NOT EXISTS timeline ON posts(room,id);
       CREATE TABLE IF NOT EXISTS covers(uid INTEGER PRIMARY KEY,theme INTEGER NOT NULL);
@@ -1553,6 +1566,7 @@ function db(){
     for(const name of ['solo','modded','trainer'])if(!conn.prepare('PRAGMA table_info(play_stats)').all().some(c=>c.name===name))conn.exec('ALTER TABLE play_stats ADD COLUMN '+name+' INTEGER NOT NULL DEFAULT 0');
     // The benchmarks' scores follow the rule of today (benchScore), whatever it was when they came.
     for(const table of ['benches','benches_day'])for(const {uid,score,data} of conn.prepare('SELECT uid,score,data FROM '+table).all()){let now=score;try{const d=JSON.parse(data);now=benchScore(d.avg,d.low1)}catch{}if(Number.isSafeInteger(now)&&now!==score)conn.prepare('UPDATE '+table+' SET score=? WHERE uid=?').run(now,uid)}
+    if(!conn.prepare('PRAGMA table_info(direct_messages)').all().some(c=>c.name==='edited'))conn.exec('ALTER TABLE direct_messages ADD COLUMN edited INTEGER DEFAULT 0');
     const roomColumns=conn.prepare('PRAGMA table_info(club_rooms)').all();
     for(const [name,type] of [['forum','INTEGER DEFAULT 0'],['about',"TEXT DEFAULT ''"],['emoji',"TEXT DEFAULT ''"],['color',"TEXT DEFAULT ''"],['slow','INTEGER DEFAULT 0'],['perms',"TEXT DEFAULT '{}'"]])if(!roomColumns.some(c=>c.name===name))conn.exec(`ALTER TABLE club_rooms ADD COLUMN ${name} ${type}`);
     // Who sees a lobby in the list: 0 only who is in it, 1 its owner's friends, 2 everyone.
@@ -1891,6 +1905,7 @@ function serverPlan(uid){
   return {tier:'premium',override:'auto',slots:1024,keys:1+(row.extra||0)};
 }
 function session(hash){
+  if(hash.startsWith('bot:'))return bots().user(hash);
   return sql('SELECT u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND expires>?').get(hash,Date.now());
 }
 setInterval(()=>{if(database)try{eventsDue();lobbiesEnd();clubsSleep()}catch(e){console.error('events',e.message)}},20000).unref?.();
@@ -2072,7 +2087,10 @@ export async function visocial(req,res,path){
     }
     const local=/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host||'');
     const cookie=local?'visocial':'__Host-vimpVISocial';
-    const hash=digest(req.headers.cookie?.split(/;\s*/).find(x=>x.startsWith(cookie+'='))?.slice(cookie.length+1)||'');
+    // A bot comes with its key, never with a cookie, and only for its own few actions.
+    const badge=req.headers.authorization,robot=badge!==undefined;
+    const hash=robot?'bot:'+digest(/^Bot (vb_[\w-]{43})$/.exec(badge)?.[1]||''):digest(req.headers.cookie?.split(/;\s*/).find(x=>x.startsWith(cookie+'='))?.slice(cookie.length+1)||'');
+    if(robot){limit('robot'+ip,600);const bot=session(hash);check(bot,401);limit('robots'+bot.id,300);check(botActions[get?'get':'post'].includes(action),403);bots().used(bot.id)}
     let body={};
     if(!get&&(action==='mod-piece'||action==='big-piece'||action==='dm-piece')){
       check(req.headers['content-type']==='application/octet-stream'&&req.headers['x-vimp']==='visocial'&&(!req.headers['sec-fetch-site']||req.headers['sec-fetch-site']==='same-origin'),403);
@@ -2082,10 +2100,10 @@ export async function visocial(req,res,path){
       return send(await (action==='big-piece'?films():shelf()).piece(sender,new URL(req.url,'http://localhost').searchParams,req));
     }
     if(!get){
-      check(req.headers['content-type']==='application/json' && req.headers['x-vimp']==='visocial'
+      check(/^application\/json\b/.test(req.headers['content-type']||'') && (robot||req.headers['x-vimp']==='visocial')
         && (!req.headers['sec-fetch-site']||req.headers['sec-fetch-site']==='same-origin'),403);
       if(req.headers.origin)check(process.env.VISOCIAL_ORIGIN?req.headers.origin===process.env.VISOCIAL_ORIGIN:req.headers.origin===(local?'http://':'https://')+req.headers.host,403);
-      const large=['post','profile','look','club','art','mod','admin'].includes(action);
+      const large=['post','profile','look','club','art','mod','admin','bots'].includes(action);
       if(large&&Number(req.headers['content-length']||0)>24000){
         const sender=session(hash);check(sender,401);limit('upload'+sender.id,10);
       }
@@ -2182,7 +2200,7 @@ export async function visocial(req,res,path){
     }
     const user=session(hash);
     // Somebody barred sees nothing; an account opened on a barred device closes.
-    if(user){
+    if(user&&!robot){
       if(!get)keepMarks(user.id,hash,marksOf(req,ip));else keepMarks(user.id,hash,[markOf('i',ip)]);
       if(!get&&user.role!=='admin'&&deviceOf(req)&&barred([markOf('d',deviceOf(req))])){sql('DELETE FROM sessions WHERE hash=?').run(hash);for(const s of [...streams])if(s.hash===hash)drop(s);check(false,403)}
     }else check(!['state','messages','events','clubs'].includes(action)||!barred([markOf('i',ip)]),403);
@@ -2290,7 +2308,7 @@ export async function visocial(req,res,path){
       return send({online:online.length,playing:[...playing.keys()].filter(id=>playOf(id)==='vimp').length,rooms});
     }
     if(get&&action==='site')return send(publicSite(user));
-    if(get&&action==='state')return send({...user?{worth:Object.fromEntries(achievements(user.id,false).map(a=>[a.id,a.points]))}:{},...user?.role==='admin'?{welcome:settings().welcome||null,mapWaiting:mapWaiting(),clubsAsked:clubsAsked()}:{},snow:siteData().snow,theme:false,mods:user?modNews(user):null,friends:user?friendList(user.id):[],looks:allLooks(),panel:opensPanel(user)?panelRights(user):[],unread:user?unread(user):[],members:user?sql("SELECT name,role,EXISTS(SELECT 1 FROM home_members WHERE uid=id) AS home FROM users WHERE role!='banned' ORDER BY name COLLATE NOCASE").all():[],giphy:giphyKey,reactions,user:user?{...user,dm:lookOf(user.id).dm,invisible:lookOf(user.id).invisible,play:lookOf(user.id).play!==false,receipts:lookOf(user.id).receipts!==false,points:lookOf(user.id).points!==false,busy:!!lookOf(user.id).busy,stats:lookOf(user.id).stats!==false,ground:lookOf(user.id).ground||0,ui:lookOf(user.id).ui,order:lookOf(user.id).order||null,favs:lookOf(user.id).favs||null}:null,...view(user),...roster(user)});
+    if(get&&action==='state')return send({...user?{worth:Object.fromEntries(achievements(user.id,false).map(a=>[a.id,a.points]))}:{},...user?.role==='admin'?{welcome:settings().welcome||null,mapWaiting:mapWaiting(),clubsAsked:clubsAsked()}:{},snow:siteData().snow,theme:false,mods:user?modNews(user):null,friends:user?friendList(user.id):[],looks:allLooks(),bots:bots().names(),panel:opensPanel(user)?panelRights(user):[],unread:user?unread(user):[],members:user?sql("SELECT name,role,EXISTS(SELECT 1 FROM home_members WHERE uid=id) AS home FROM users WHERE role!='banned' ORDER BY name COLLATE NOCASE").all():[],giphy:giphyKey,reactions,user:user?{...user,dm:lookOf(user.id).dm,invisible:lookOf(user.id).invisible,play:lookOf(user.id).play!==false,receipts:lookOf(user.id).receipts!==false,points:lookOf(user.id).points!==false,busy:!!lookOf(user.id).busy,stats:lookOf(user.id).stats!==false,ground:lookOf(user.id).ground||0,ui:lookOf(user.id).ui,order:lookOf(user.id).order||null,favs:lookOf(user.id).favs||null}:null,...view(user),...roster(user)});
     if(get&&action==='reactionNames'){
       const params=new URL(req.url,'http://localhost').searchParams,room=params.get('room'),id=Number(params.get('id'));
       check(user&&sees(user,room)&&!roomFor(room).cap,403);
@@ -2325,6 +2343,16 @@ export async function visocial(req,res,path){
       return send(rows);
     }
     check(user,401);
+    if(robot){
+      res.setHeader('Cache-Control','private, no-store');
+      if(action==='me')return send(bots().me(user));
+      if(action==='members')return send(bots().members(user,new URL(req.url,'http://localhost').searchParams.get('club')));
+      if(action==='commands')return send(bots().commands(user,body));
+    }
+    if(action==='bots'){
+      res.setHeader('Cache-Control','private, no-store');check(user.role!=='banned'&&!viewer(user),403);
+      return send(get?bots().read(user,new URL(req.url,'http://localhost').searchParams):bots().write(user,body));
+    }
     if(action==='panel'){
       res.setHeader('Cache-Control','private, no-store');
       if(get&&new URL(req.url,'http://localhost').searchParams.has('journal')){limit('journal'+user.id,120);return send(journal(user,new URL(req.url,'http://localhost').searchParams))}
@@ -2455,7 +2483,8 @@ export async function visocial(req,res,path){
       if(get){
         const before=Number(params.get('before')||Number.MAX_SAFE_INTEGER);
         check(Number.isSafeInteger(before)&&before>0);
-        const rows=sql('SELECT id,sender,body,ts FROM direct_messages WHERE id<? AND ((sender=? AND recipient=?) OR (recipient=? AND sender=?)) ORDER BY id DESC LIMIT 50').all(before,me,other,me,other);
+        const marks=sql('SELECT uid,body FROM dm_reactions WHERE message=? ORDER BY uid'),rows=sql('SELECT id,sender,body,ts,edited FROM direct_messages WHERE id<? AND ((sender=? AND recipient=?) OR (recipient=? AND sender=?)) ORDER BY id DESC LIMIT 50').all(before,me,other,me,other);
+        for(const row of rows)row.marks=marks.all(row.id);
         return send({name:target.name,closed:!dmOpen(),blocked:blocked(me,other),key:dmKeyOf(other)||null,seen:receipts()?sql('SELECT coalesce(max(id),0) AS id FROM direct_messages WHERE sender=? AND recipient=? AND seen=1').get(me,other).id:0,rows:rows.reverse()});
       }
       const signal=(uid,peer,newMessage=false)=>{
@@ -2470,6 +2499,24 @@ export async function visocial(req,res,path){
         sql(body.blocked?'INSERT OR IGNORE INTO dm_blocks VALUES(?,?)':'DELETE FROM dm_blocks WHERE uid=? AND peer=?').run(me,other);if(body.blocked)endCall(me,other);
         if(body.blocked&&sql('DELETE FROM friends WHERE a=? AND b=?').run(...pair(me,other)).changes)for(const s of streams)if(s.user.id===me||s.user.id===other)emit(s,'friends',{list:friendList(s.user.id)});
         signal(me,other);
+      }else if(['react','edit','remove'].includes(body.op)){
+        // On a message of this conversation: a reaction on any, a change or a removal on one's own.
+        check(Number.isSafeInteger(body.id)&&body.id>0);
+        const row=sql('SELECT id,sender,recipient FROM direct_messages WHERE id=?').get(body.id);
+        check(row&&(row.sender===me&&row.recipient===other||row.sender===other&&row.recipient===me),404);
+        limit('dm-mark'+me,60);
+        if(body.op==='remove'){check(row.sender===me,403);sql('DELETE FROM direct_messages WHERE id=?').run(row.id)}
+        else{
+          check(!blocked(me,other)&&!blocked(other,me)&&!sql('SELECT chat FROM restrictions WHERE uid=?').get(me)?.chat,403);
+          if(body.op==='react'&&body.text===null)sql('DELETE FROM dm_reactions WHERE message=? AND uid=?').run(row.id,me);
+          else{
+            const locked=sealed.exec(typeof body.text==='string'?body.text:''),from=dmKeyOf(me),to=dmKeyOf(other);
+            check(locked);check(from&&to&&Number(locked[1])===from.id&&Number(locked[2])===to.id,409);
+            if(body.op==='edit'){check(row.sender===me,403);sql('UPDATE direct_messages SET body=?,edited=1 WHERE id=?').run(body.text,row.id)}
+            else{check(body.text.length<=1200);sql('INSERT INTO dm_reactions VALUES(?,?,?) ON CONFLICT(message,uid) DO UPDATE SET body=excluded.body').run(row.id,me,body.text)}
+          }
+        }
+        signal(other,me);signal(me,other);
       }else if(body.op==='file'){
         check(target.role!=='banned'&&dmOpen()&&!blocked(me,other)&&!blocked(other,me)&&!sql('SELECT chat FROM restrictions WHERE uid=?').get(me)?.chat,403);
         return send(dmFiles().send(me,other,body.size));
@@ -2681,7 +2728,7 @@ export async function visocial(req,res,path){
         const pic=action==='post'&&body.image?pictureOf(user,body.image,5242880,room==='clips'&&!body.topic):null;
         if(room==='clips'&&action==='post'&&!body.topic)check(isFilm(pic?.mime),415);
         const msg=body.text;
-        check(typeof msg==='string'&&(msg.trim()||pic||action==='edit'&&sql('SELECT 1 FROM media WHERE post=?').get(id))&&msg.length<=1800&&!/vi_[\w-]{43}/.test(msg));
+        check(typeof msg==='string'&&(msg.trim()||pic||action==='edit'&&sql('SELECT 1 FROM media WHERE post=?').get(id))&&msg.length<=1800&&!/v[ib]_[\w-]{43}/.test(msg));
         check((!pic&&!/\[(?:gif:|s:)/.test(msg)||roomMay(user,room,'media'))&&(!/https?:\/\//i.test(msg)||roomMay(user,room,'links')),403);
         if(action==='edit')sql('UPDATE posts SET body=?,everyone=min(coalesce(everyone,0),?) WHERE id=?')
           .run(lockText(msg.trim(),room,sql('SELECT uid FROM posts WHERE id=?').get(id).uid),Number(callsAll(user,msg,room)),id);

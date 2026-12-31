@@ -8,13 +8,15 @@ A free social app for players: talk, share your screen and find people to play w
 
 **[VIceLink-Setup.exe](https://github.com/elaaabozak/VIceLink/releases/latest)** for Windows 10 and 11, 64-bit. It installs for your Windows account only and updates itself.
 
-The setup is not signed: Windows may ask you to confirm. SHA-256 of version 1.5.1: `bcd49196a9995ed05071aa2fb0ace60d40ecae7126958ee6b6f1f13d542cba67`
+The setup is not signed: Windows may ask you to confirm. SHA-256 of version 1.5.2: `70e59ecf24a5d6539d7d9bcac7c22c82bd3ade9781a3fb07d317db4b59e568ef`
 
 ## What it does
 
 - **Channels and communities**: join one, or open your own with its channels, roles and look.
 - **Voice and screen sharing**, with the sound of the game, in rooms or in a call with a friend.
 - **Private messages** encrypted on your device: the site cannot read them.
+- **Remote help**: in a call, a friend can ask for your mouse and keyboard. You accept each time, and Escape stops it at once (Windows app).
+- **Bots**: make your own in the developer portal, in any language.
 - **Servers**: one list of multiplayer servers, with a link to the program each one needs.
 - **Mods and tools** made by members, checked before they are published.
 - **In-game overlay**, controller support, themes, six languages.

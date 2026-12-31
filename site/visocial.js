@@ -647,6 +647,13 @@ function mentionText(parent,text){
 function suggest(){
  const box=$('suggestions'),end=input.selectionStart;
  box.replaceChildren();box.hidden=true;
+ // The commands of the bots that are here, at the start of a message.
+ const order=!$('compose').hidden&&state.user&&input.value.slice(0,end).match(/^\/([\w-]{0,24})$/);
+ if(order){
+   const here=new Set((place?clubData.get(place)?.members||[]:homePeople()).map(m=>m.name)),found=(state.bots||[]).filter(b=>here.has(b.name)).flatMap(b=>b.commands.map(c=>({...c,bot:b.name}))).filter(c=>c.name.startsWith(order[1].toLowerCase())).slice(0,6);
+   for(const c of found){const b=button('/'+c.name,()=>{input.setRangeText('/'+c.name+' ',0,end,'end');input.focus();input.oninput()});b.prepend(avatar(c.bot,false));b.append(el('small',c.about||c.bot));box.append(b)}
+   box.hidden=!found.length;return
+ }
  const match=input.value.slice(0,end).match(/(?:^|\s)@([\w.-]{0,24})$/);
  if(!match||!state.user||$('compose').hidden)return;
  const typed=match[1].toLowerCase(),all=moderates()&&'everyone'.startsWith(typed)?[{name:'everyone'}]:[];
@@ -1054,14 +1061,15 @@ async function sealMessage(text,peerId,peerKey){
 const opened=new Map();
 async function openMessage(id,body,sender,receiver){
  if(!body.startsWith('e1.'))return body;
- if(opened.has(id))return opened.get(id);
+ // By what is encrypted, not by its number: a message can be changed.
+ if(opened.has(body))return opened.get(body);
  let text='🔒 '+words('Message illisible : il a été écrit pour une autre clé.','Unreadable message: it was written for another key.','Nachricht nicht lesbar: Sie wurde für einen anderen Schlüssel geschrieben.','Mensaje ilegible: se escribió para otra clave.','Messaggio illeggibile: è stato scritto per un’altra chiave.','Сообщение не прочитать: оно написано для другого ключа.');
  try{
    const [,from,to,pub,forSender,forReceiver,rest]=body.split('.'),mine=[from,to].indexOf(String(myKey.id));
    const shared=await subtle.deriveBits({name:'ECDH',public:await subtle.importKey('raw',raw(pub),ecdh,false,[])},myKey.key,256),all=raw(rest);
    const key=await subtle.decrypt({name:'AES-GCM',iv:flat},await messageLock(shared,raw(pub),'decrypt'),raw([forSender,forReceiver][mine]));
    text=new TextDecoder().decode(await subtle.decrypt({name:'AES-GCM',iv:all.slice(0,12),additionalData:utf8.encode(sender+':'+receiver)},await subtle.importKey('raw',key,'AES-GCM',false,['decrypt']),all.slice(12)));
-   if(opened.size>3000)opened.clear();opened.set(id,text)
+   if(opened.size>3000)opened.clear();opened.set(body,text)
  }catch{}
  return text
 }
@@ -1268,6 +1276,9 @@ function conversation(id){
  heading();top.append(back,who,phone,pal,block);
  const add=text=>{const at=input.selectionStart;input.setRangeText(text,at,input.selectionEnd,'end');input.focus();input.oninput()};
  const smile=button('🙂',()=>emojiPicker('Emoji',(e,own)=>{if(own)smilePicked.set(own.name,own.key);add(own?':'+own.name+': ':e)})),stick=button('',()=>stickerPicker(text=>deliver(text))),gif=button('GIF',()=>allowMedia(()=>gifPicker(gifId=>deliver('[gif:'+gifId+']'))));smile.title='Emoji';gif.title='GIPHY';stick.title=smileWords.stickers();stick.setAttribute('aria-label',stick.title);stick.append(icon('sticker'));tools.append(gif,smile,...(mySmiles(true).length?[stick]:[]));
+ // The same writing tools as in the channels.
+ const around=(left,right='')=>{if(input.disabled)return;const from=input.selectionStart,to=input.selectionEnd;if(input.value.length+left.length+right.length>input.maxLength)return;input.setRangeText(left+input.value.slice(from,to)+right,from,to,'end');input.focus();input.setSelectionRange(from+left.length,to+left.length);input.oninput()};
+ const marked=[];for(const [label,title,mark] of [['B',tr('Gras','Bold'),'**'],['I',tr('Italique','Italic'),'*'],['U',tr('Souligné','Underline'),'__'],['S',tr('Barré','Strikethrough'),'~~'],['</>','Code','`'],['{ }',tr('Bloc de code','Code block'),'```']]){const b=button(label,()=>around(mark,mark),'mark-tool');b.title=title;b.dataset.mark=label;b.setAttribute('aria-label',title);marked.push(b)}tools.append(...marked);
  const joinFile=button('',()=>{const i=el('input');i.type='file';i.onchange=()=>i.files[0]&&giveFile(i.files[0]);i.click()});joinFile.append(icon('plus'));joinFile.title=words('Joindre un fichier ou une image (50 Mo)','Attach a file or a picture (50 MB)','Datei oder Bild anhängen (50 MB)','Adjuntar un archivo o una imagen (50 MB)','Allega un file o un’immagine (50 MB)','Прикрепить файл или картинку (50 МБ)');joinFile.setAttribute('aria-label',joinFile.title);tools.prepend(joinFile);
  let giving=false;
  async function giveFile(file){
@@ -1278,7 +1289,8 @@ function conversation(id){
  main.ondragover=e=>e.preventDefault();main.ondrop=e=>{const f=e.dataTransfer.files[0];if(f){e.preventDefault();giveFile(f)}};
  form.append(tools,input,send);box.append(waiting());main.replaceChildren(top,box,form);
  let seenTo=0,blocked=false,own=false,seq=0,peerKey=null,last=0,seen=0,lastDay='',lastSender=0;
- const clear=rows=>Promise.all(rows.map(async row=>({...row,body:await openMessage(row.id,row.body,row.sender,row.sender===id?state.user.id:id)})));
+ const other=uid=>uid===id?state.user.id:id,clear=rows=>Promise.all(rows.map(async row=>({...row,body:await openMessage(row.id,row.body,row.sender,other(row.sender)),marks:await Promise.all((row.marks||[]).map(async m=>{const text=await openMessage(0,m.body,m.uid,other(m.uid));return {uid:m.uid,list:/^🔒/.test(text)?[]:text.split(' ').filter(Boolean).slice(0,20)}}))})));
+ const held=new Map(),signOf=row=>JSON.stringify([row.body,row.edited,row.marks,seesName()]),seesName=()=>name;
  const current=()=>box.isConnected&&dmWith===id;
  async function load(){
    const request=++seq,data=await api('dm?peer='+id);data.rows=await clear(data.rows);
@@ -1289,35 +1301,68 @@ function conversation(id){
    input.placeholder=data.blocked?words('Tu as bloqué cette personne.','You blocked this person.','Du hast diese Person blockiert.','Has bloqueado a esta persona.','Hai bloccato questa persona.','Ты заблокировал этого человека.'):data.closed?words('Ce membre n’accepte pas de nouveau message.','This member does not accept new messages.','Dieses Mitglied nimmt keine neuen Nachrichten an.','Este miembro no acepta mensajes nuevos.','Questo membro non accetta nuovi messaggi.','Этот участник не принимает новые сообщения.')
      :!peerKey?words(name+' doit se reconnecter une fois pour recevoir des messages chiffrés.',name+' must sign in once to receive encrypted messages.',name+' muss sich einmal anmelden, um verschlüsselte Nachrichten zu erhalten.',name+' debe iniciar sesión una vez para recibir mensajes cifrados.',name+' deve accedere una volta per ricevere messaggi cifrati.',name+' должен один раз войти, чтобы получать зашифрованные сообщения.'):dw('write',name);
    block.textContent=own?words('Débloquer','Unblock','Entsperren','Desbloquear','Sblocca','Разблокировать'):words('Bloquer','Block','Blockieren','Bloquear','Blocca','Заблокировать');
-   for(const x of [input,send,smile,gif,stick,joinFile])x.disabled=blocked;
+   for(const x of [input,send,smile,gif,stick,joinFile,...marked])x.disabled=blocked;
    const nearEnd=box.scrollHeight-box.scrollTop-box.clientHeight<60,fresh=data.rows.filter(row=>row.id>last);
-   if(!last||fresh.length===50){box.replaceChildren(el('p','🔒 '+dw('safe',name),'dm-safe'));lastDay='';lastSender=0;for(const node of draw(data.rows))box.append(node);if(data.rows.length===50)box.firstChild.after(older(data.rows[0].id))}
+   if(!last||fresh.length===50){held.clear();box.replaceChildren(el('p','🔒 '+dw('safe',name),'dm-safe'));lastDay='';lastSender=0;for(const node of draw(data.rows))box.append(node);if(data.rows.length===50)box.firstChild.after(older(data.rows[0].id))}
    else for(const node of draw(fresh))box.append(node);
-   const first=!last;last=data.rows.at(-1)?.id||0;
+   const first=!last;
+   // Those already there: changed, reacted to or removed since.
+   const there=new Set(data.rows.map(r=>r.id)),floor=data.rows.length===50?data.rows[0].id:0;
+   for(const [mid,old] of held)if(mid>=floor&&!there.has(mid)){old.node.remove();held.delete(mid)}
+   for(const row of data.rows){const old=held.get(row.id);if(old&&old.sign!==signOf(row)&&old.node.isConnected){const node=postOf(row);old.node.replaceWith(node)}}
+   last=Math.max(last,data.rows.at(-1)?.id||0);
    marks();if(first||nearEnd||fresh.at(-1)?.sender===state.user.id)box.scrollTop=box.scrollHeight;
    read()
  }
  // "Read" stands under the last of my messages that the other person has read.
  function marks(){
-   const at=[...box.querySelectorAll('.dmBubble.mine')].filter(b=>Number(b.dataset.id)<=seenTo).at(-1),old=box.querySelector('.dm-seen');
+   const at=[...box.querySelectorAll('.dmPost.mine')].filter(b=>Number(b.dataset.id)<=seenTo).at(-1)?.querySelector('.dm-body'),old=box.querySelector('.dm-seen');
    if(old&&old.parentNode===at)return;old?.remove();if(!at)return;
    const mark=el('span','','dm-seen');mark.append(icon('check'),words('Lu','Read','Gelesen','Leído','Letto','Прочитано'));at.append(mark)
  }
  function read(){
    if(current()&&!document.hidden&&last>seen&&box.scrollHeight-box.scrollTop-box.clientHeight<60){seen=last;api('dm',{op:'read',peer:id,id:last}).catch(()=>{seen=0})}
  }
- // Days are separated, and messages that follow each other from the same person stay together.
+ const lost=()=>words('Ce message est plus ancien : remonte la discussion.','This message is older: go up the conversation.','Diese Nachricht ist älter: scrolle nach oben.','Este mensaje es más antiguo: sube en la conversación.','Questo messaggio è più vecchio: scorri in alto.','Это сообщение старше: прокрути вверх.');
+ // One message, drawn as in the channels: the face, the name, what is said, the reactions, and what can be done with it.
+ function postOf(row){
+   const mine=row.sender===state.user.id,by=mine?state.user.name:name,day=new Date(row.ts),b=el('article','','post dmPost'+(mine?' mine':'')),body=el('div','','dm-body'),text=el('p','','dm-text'),sign=signOf(row);
+   const author=button('',()=>profile(by),'author');author.textContent=by;paint(author,by);if(mine)author.classList.add('me');
+   const time=el('time',day.toLocaleTimeString(locale,{timeStyle:'short'}));time.title=day.toLocaleString(locale,{dateStyle:'long',timeStyle:'short'});body.append(author,nameBits(by),time);
+   if(row.edited)body.append(el('small',words('modifié','edited','bearbeitet','editado','modificato','изменено'),'dm-edited'));
+   // An answer carries what it quotes, encrypted with it.
+   let said=row.body,head='';const re=dmQuote.exec(said);
+   if(re){head=re[0];said=said.slice(head.length);body.append(quoteBox({name:Number(re[2])===state.user.id?state.user.name:name,text:re[3]},()=>{const old=box.querySelector('[data-id="'+re[1]+'"]');if(old){old.scrollIntoView({block:'center'});old.classList.add('found');setTimeout(()=>old.classList.remove('found'),2600)}else notify(lost())}))}
+   body.append(text);const doc=dmFile.exec(said);
+   if(doc){body.append(dmFileNode(doc,()=>{if(box.scrollHeight-box.scrollTop-box.clientHeight<420)box.scrollTop=box.scrollHeight}));if(said.length>doc[0].length)rich(text,said.slice(doc[0].length))}else rich(text,said);
+   if(bigFaces(text,said))text.classList.add('faces');
+   const marksRow=el('div','','reactions');drawMarks(marksRow,row);body.append(marksRow);
+   b.dataset.id=row.id;b.append(avatar(by),body);b.reply=()=>quoteThis({...row,body:said});
+   const act=(what,title,fn)=>{const x=ico(title,what,fn);x.dataset.act=what;b.append(x)};
+   act('reply',mWords('reply'),()=>b.reply());
+   if(mine&&!doc&&!/^\[(gif|s):/.test(said))act('edit','Modifier',()=>show('Modifier le message',window.form([['text','Message',said,'text',1800,1]],'Enregistrer',async data=>{await mark({op:'edit',id:row.id},head+sendSmiles(data.text.trim()));$('modal').close();await load()})));
+   if(mine)act('remove','Supprimer',async()=>{if(confirm(t('Confirmer ?'))){await api('dm',{op:'remove',peer:id,id:row.id});await load()}});
+   held.set(row.id,{node:b,sign});return b
+ }
+ // Sends something locked for the two of us; the other person may have changed their key meanwhile.
+ async function mark(what,text){
+   const go=async()=>api('dm',{...what,peer:id,text:await sealMessage(text,id,peerKey)});
+   try{await go()}catch(e){if(e.status!==409)throw e;await keyState();await load();await go()}
+ }
+ function drawMarks(line,row){
+   const own=row.marks.find(m=>m.uid===state.user.id)?.list||[],all=new Map(),title=words('Réagir','React','Reagieren','Reaccionar','Reagisci','Добавить реакцию');
+   for(const m of row.marks)for(const e of m.list)all.set(e,[...(all.get(e)||[]),m.uid]);
+   const turn=async e=>{if(blocked)return;const next=own.includes(e)?own.filter(x=>x!==e):[...own,e].slice(-20);if(next.length)await mark({op:'react',id:row.id},next.join(' '));else await api('dm',{op:'react',peer:id,id:row.id,text:null});await load()};
+   const add=button('☺ +',()=>emojiPicker(title,turn,[...all].map(([emoji,who])=>({emoji,mine:who.includes(state.user.id)}))),'add-reaction');add.title=title;add.setAttribute('aria-label',title);line.replaceChildren(add);
+   for(const [e,who] of all){const x=button('',()=>turn(e),'reaction');x.append(smileNode(e),' '+who.length);x.setAttribute('aria-pressed',String(who.includes(state.user.id)));x.title=who.map(uid=>uid===state.user.id?state.user.name:name).join(', ');line.append(x)}
+ }
+ // Days are separated.
  function draw(rows){
    const out=[];
    for(const row of rows){
      const day=new Date(row.ts),key=day.toDateString();
      if(key!==lastDay){lastDay=key;lastSender=0;const now=new Date(),before=new Date(now-86400000);out.push(el('p',key===now.toDateString()?dw('today'):key===before.toDateString()?dw('yesterday'):day.toLocaleDateString(locale,{weekday:'long',day:'numeric',month:'long',...(day.getFullYear()===now.getFullYear()?{}:{year:'numeric'})}),'dm-day'))}
-     const mine=row.sender===state.user.id,b=el('div','','dmBubble'+(mine?' mine':'')+(row.sender===lastSender?' next':'')),text=el('div','','dm-text');
-     // An answer carries what it quotes, encrypted with it.
-     const re=dmQuote.exec(row.body);if(re){row.body=row.body.slice(re[0].length);b.append(quoteBox({name:Number(re[2])===state.user.id?state.user.name:name,text:re[3]},()=>{const old=box.querySelector('[data-id="'+re[1]+'"]');if(old){old.scrollIntoView({block:'center'});old.classList.add('found');setTimeout(()=>old.classList.remove('found'),2600)}else notify(words('Ce message est plus ancien : remonte la discussion.','This message is older: go up the conversation.','Diese Nachricht ist älter: scrolle nach oben.','Este mensaje es más antiguo: sube en la conversación.','Questo messaggio è più vecchio: scorri in alto.','Это сообщение старше: прокрути вверх.'))}))}
-     b.reply=()=>quoteThis(row);
-     const doc=dmFile.exec(row.body);if(doc){text.append(dmFileNode(doc,()=>{if(box.scrollHeight-box.scrollTop-box.clientHeight<420)box.scrollTop=box.scrollHeight}));if(row.body.length>doc[0].length)rich(text,row.body.slice(doc[0].length))}else rich(text,row.body);if(bigFaces(text,row.body))b.classList.add('big');
-     const time=el('time',day.toLocaleTimeString(locale,{timeStyle:'short'}));time.title=day.toLocaleString(locale,{dateStyle:'long',timeStyle:'short'});b.dataset.id=row.id;b.append(text,time);out.push(b);lastSender=row.sender
+     out.push(postOf(row));lastSender=row.sender
    }
    return out
  }
@@ -1485,7 +1530,7 @@ async function benchOptions(page,data){
 }
 // Beside a name: its badge and the game it plays. The points are on the profile only (Ela, 29/12).
 function fillBits(box){
- const name=box.dataset.who,nodes=[],worn=state.looks?.[name]?.pins?.[0],art=worn&&tagArt(worn,20);if(art)nodes.push(art);
+ const name=box.dataset.who,nodes=isBot(name)?[el('span','BOT','bot-tag')]:[],worn=state.looks?.[name]?.pins?.[0],art=worn&&tagArt(worn,20);if(art)nodes.push(art);
  if(playsNow(name)&&isOnline(name))nodes.push(playTag(name));
  box.replaceChildren(...nodes)
 }
@@ -1865,6 +1910,101 @@ function linkedBox(){
  };
  box.dataset.linked='1';box.again=()=>api('link').then(draw);box.again();return box
 }
+// --- The portal of the developers: the bots of an account (bots.mjs) ---
+const bw=k=>({group:words('Développeurs','Developers','Entwickler','Desarrolladores','Sviluppatori','Разработчикам'),title:words('Portail des développeurs','Developer portal','Entwicklerportal','Portal de desarrolladores','Portale sviluppatori','Портал разработчика'),
+ text:words('Crée tes propres bots : ils lisent les salons où on les ajoute, répondent, réagissent et modèrent selon leur rôle. Gratuit, dans le langage que tu veux.','Create your own bots: they read the channels they are added to, answer, react and moderate as their role allows. Free, in the language you want.','Erstelle deine eigenen Bots: Sie lesen die Kanäle, in denen sie sind, antworten, reagieren und moderieren je nach Rolle. Kostenlos, in der Sprache deiner Wahl.','Crea tus propios bots: leen los canales donde están, responden, reaccionan y moderan según su rol. Gratis, en el lenguaje que quieras.','Crea i tuoi bot: leggono i canali in cui sono, rispondono, reagiscono e moderano secondo il loro ruolo. Gratis, nel linguaggio che vuoi.','Создавай своих ботов: они читают каналы, куда их добавили, отвечают, ставят реакции и модерируют согласно роли. Бесплатно, на любом языке программирования.'),
+ make:words('Créer un bot','Create a bot','Bot erstellen','Crear un bot','Crea un bot','Создать бота'),name:words('Nom du bot','Bot name','Name des Bots','Nombre del bot','Nome del bot','Имя бота'),about:words('À quoi il sert','What it does','Was er macht','Para qué sirve','A cosa serve','Что он делает'),
+ none:words('Aucun bot pour l’instant.','No bots yet.','Noch keine Bots.','Aún no hay bots.','Ancora nessun bot.','Ботов пока нет.'),
+ key:words('Clé secrète de ','Secret key of ','Geheimer Schlüssel von ','Clave secreta de ','Chiave segreta di ','Секретный ключ: '),once:words('Copie-la maintenant : elle ne sera plus jamais affichée. Ne la donne à personne et ne la mets pas dans un code public.','Copy it now: it will never be shown again. Give it to nobody and keep it out of public code.','Kopiere ihn jetzt: Er wird nie wieder angezeigt. Gib ihn niemandem und stelle ihn nicht in öffentlichen Code.','Cópiala ahora: no volverá a mostrarse. No se la des a nadie ni la pongas en código público.','Copiala ora: non verrà più mostrata. Non darla a nessuno e non metterla in codice pubblico.','Скопируй его сейчас: больше он не появится. Никому не давай и не публикуй в открытом коде.'),
+ copy:words('Copier la clé','Copy the key','Schlüssel kopieren','Copiar la clave','Copia la chiave','Скопировать ключ'),reset:words('Nouvelle clé','New key','Neuer Schlüssel','Nueva clave','Nuova chiave','Новый ключ'),resetAsk:words('L’ancienne clé ne marchera plus. Continuer ?','The old key will stop working. Continue?','Der alte Schlüssel gilt dann nicht mehr. Fortfahren?','La clave anterior dejará de funcionar. ¿Continuar?','La vecchia chiave non funzionerà più. Continuare?','Старый ключ перестанет работать. Продолжить?'),
+ drop:words('Supprimer ce bot','Delete this bot','Bot löschen','Eliminar este bot','Elimina questo bot','Удалить бота'),dropAsk:words('Supprimer ce bot et ses messages ? C’est définitif.','Delete this bot and its messages? This cannot be undone.','Diesen Bot und seine Nachrichten löschen? Das ist endgültig.','¿Eliminar este bot y sus mensajes? Es definitivo.','Eliminare questo bot e i suoi messaggi? È definitivo.','Удалить бота и его сообщения? Это навсегда.'),
+ open:words('Les autres peuvent l’ajouter à leur communauté','Others may add it to their community','Andere dürfen ihn zu ihrer Community hinzufügen','Otros pueden añadirlo a su comunidad','Gli altri possono aggiungerlo alla loro community','Другие могут добавлять его в свои сообщества'),
+ where:words('Ses communautés','Its communities','Seine Communitys','Sus comunidades','Le sue community','Его сообщества'),add:words('Ajouter à une communauté','Add to a community','Zu einer Community hinzufügen','Añadir a una comunidad','Aggiungi a una community','Добавить в сообщество'),noClub:words('Tu ne gères aucune communauté : crée la tienne pour essayer ton bot.','You run no community: create yours to try your bot.','Du verwaltest keine Community: Erstelle eine, um deinen Bot zu testen.','No gestionas ninguna comunidad: crea la tuya para probar tu bot.','Non gestisci nessuna community: creane una per provare il bot.','Ты не управляешь ни одним сообществом: создай своё, чтобы проверить бота.'),
+ out:words('Retirer','Remove','Entfernen','Quitar','Rimuovi','Убрать'),put:words('Ajouter','Add','Hinzufügen','Añadir','Aggiungi','Добавить'),tab:words('Bots','Bots','Bots','Bots','Bot','Боты'),tabText:words('Un bot ajouté est un membre : donne-lui un rôle dans Membres pour qu’il puisse modérer.','An added bot is a member: give it a role in Members to let it moderate.','Ein hinzugefügter Bot ist ein Mitglied: Gib ihm unter Mitglieder eine Rolle, damit er moderieren kann.','Un bot añadido es un miembro: dale un rol en Miembros para que pueda moderar.','Un bot aggiunto è un membro: dagli un ruolo in Membri perché possa moderare.','Добавленный бот — участник: дай ему роль в разделе «Участники», чтобы он мог модерировать.'),
+ find:words('Chercher un bot public','Search public bots','Öffentliche Bots suchen','Buscar un bot público','Cerca un bot pubblico','Найти публичного бота'),mine:words('à toi','yours','deiner','tuyo','tuo','твой'),by:words('par ','by ','von ','de ','di ','автор: '),seen:words('Vu ','Seen ','Gesehen ','Visto ','Visto ','Был '),never:words('Jamais connecté','Never connected','Noch nie verbunden','Nunca conectado','Mai connesso','Ещё не подключался'),
+ docs:words('Documentation','Documentation','Dokumentation','Documentación','Documentazione','Документация'),start:words('Un premier bot, sans rien installer d’autre que Node.js 22 :','A first bot, with nothing but Node.js 22:','Ein erster Bot, nur mit Node.js 22:','Un primer bot, solo con Node.js 22:','Un primo bot, solo con Node.js 22:','Первый бот, нужен только Node.js 22:'),
+ taken:words('Ce nom est déjà pris, ou tu as déjà 10 bots.','This name is taken, or you already have 10 bots.','Der Name ist vergeben, oder du hast schon 10 Bots.','El nombre ya existe o ya tienes 10 bots.','Il nome è già usato o hai già 10 bot.','Имя занято, или у тебя уже 10 ботов.'),nameRule:words('3 à 24 lettres, chiffres, points ou tirets','3 to 24 letters, digits, dots or dashes','3 bis 24 Buchstaben, Ziffern, Punkte oder Striche','De 3 a 24 letras, cifras, puntos o guiones','Da 3 a 24 lettere, cifre, punti o trattini','3–24 латинские буквы, цифры, точки или дефисы'),
+ picture:words('Changer la photo','Change the picture','Bild ändern','Cambiar la foto','Cambia la foto','Сменить фото')})[k];
+const isBot=name=>(state?.bots||[]).some(b=>b.name===name);
+// The manual, in the page: the addresses of bots.mjs and one small bot that works as it is.
+function botManual(){
+ const box=el('div','','bot-docs'),line=(what,text)=>{const row=el('div','','bot-doc');row.append(el('code',what),el('span',text));return row},home=location.origin+'/api/visocial/';
+ const code=`const KEY = process.env.BOT_KEY;            // never write the key in the code
+const API = '${home}';
+const ask = async (path, body) => {
+  const res = await fetch(API + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bot ' + KEY, ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body)
+  });
+  if (!res.ok) throw Error(path + ' ' + res.status);
+  return res.json();
+};
+
+const me = await ask('me');
+console.log('Signed in as', me.name);
+await ask('commands', { commands: [{ name: 'hello', about: 'Says hello' }] });
+
+// Everything new comes here as it happens. A lost connection is opened again.
+for (;;) try {
+  const live = await fetch(API + 'live', { headers: { Authorization: 'Bot ' + KEY } });
+  let text = '';
+  for await (const part of live.body.pipeThrough(new TextDecoderStream())) {
+    text += part;
+    const events = text.split('\\n\\n');
+    text = events.pop();
+    for (const event of events) {
+      const [, type] = /^event: (.*)$/m.exec(event) || [], [, data] = /^data: (.*)$/m.exec(event) || [];
+      if (type !== 'change' || !data) continue;
+      const { room, action, post } = JSON.parse(data);
+      if (action !== 'post' || !post || post.uid === me.id) continue;
+      if (post.body === '/hello') await ask('post', { room, text: 'Hello ' + post.name + ' 👋', reply: post.id });
+    }
+  }
+} catch (e) { console.error(e.message); await new Promise(r => setTimeout(r, 5000)); }`;
+ const pre=el('pre',code),take=button('',()=>copy(code));take.append(icon('copy'),words('Copier','Copy','Kopieren','Copiar','Copia','Копировать'));const area=el('div','','bot-code');area.append(take,pre);
+ box.append(el('p',bw('start')),area,el('pre','BOT_KEY=vb_… node bot.mjs','bot-run'),
+   line('Authorization: Bot vb_…',words('En-tête de chaque demande. Les POST envoient du JSON.','Header of every request. POST requests send JSON.','Kopfzeile jeder Anfrage. POST-Anfragen senden JSON.','Cabecera de cada petición. Los POST envían JSON.','Intestazione di ogni richiesta. I POST inviano JSON.','Заголовок каждого запроса. POST отправляет JSON.')),
+   line('GET me',words('Le bot, ses communautés et leurs salons.','The bot, its communities and their channels.','Der Bot, seine Communitys und deren Kanäle.','El bot, sus comunidades y sus canales.','Il bot, le sue community e i canali.','Бот, его сообщества и каналы.')),
+   line('GET live',words('Les nouveautés en direct (Server-Sent Events) : change, reactions, club, hello.','What happens, live (Server-Sent Events): change, reactions, club, hello.','Neuigkeiten live (Server-Sent Events): change, reactions, club, hello.','Las novedades en directo (Server-Sent Events): change, reactions, club, hello.','Le novità in diretta (Server-Sent Events): change, reactions, club, hello.','События вживую (Server-Sent Events): change, reactions, club, hello.')),
+   line('GET messages?room=…&before=…',words('60 messages d’un salon.','60 messages of a channel.','60 Nachrichten eines Kanals.','60 mensajes de un canal.','60 messaggi di un canale.','60 сообщений канала.')),line('GET members?club=…',words('Les membres d’une communauté.','The members of a community.','Die Mitglieder einer Community.','Los miembros de una comunidad.','I membri di una community.','Участники сообщества.')),
+   line('POST post { room, text, reply?, image? }',words('Écrit un message (1800 caractères, image en base64 de 5 Mo).','Writes a message (1800 characters, picture in base64 of 5 MB).','Schreibt eine Nachricht (1800 Zeichen, Bild als Base64 bis 5 MB).','Escribe un mensaje (1800 caracteres, imagen en base64 de 5 MB).','Scrive un messaggio (1800 caratteri, immagine base64 da 5 MB).','Пишет сообщение (1800 знаков, картинка base64 до 5 МБ).')),
+   line('POST edit { room, id, text }',words('Change un de ses messages.','Changes one of its messages.','Ändert eine eigene Nachricht.','Cambia uno de sus mensajes.','Modifica un suo messaggio.','Меняет своё сообщение.')),line('POST remove { room, id }',words('Supprime un message : les siens, ou ceux des autres avec le droit de modérer.','Deletes a message: its own, or others’ with the right to moderate.','Löscht eine Nachricht: eigene, oder andere mit Moderationsrecht.','Elimina un mensaje: suyo, o de otros si puede moderar.','Elimina un messaggio: suo, o di altri se può moderare.','Удаляет сообщение: своё или чужое при праве модерации.')),
+   line('POST react { room, id, emoji, add }',words('Ajoute ou retire une réaction.','Adds or removes a reaction.','Fügt eine Reaktion hinzu oder entfernt sie.','Añade o quita una reacción.','Aggiunge o toglie una reazione.','Ставит или убирает реакцию.')),line('POST commands { commands: [{ name, about }] }',words('Ses commandes, proposées quand on tape / dans un salon.','Its commands, offered when somebody types / in a channel.','Seine Befehle, angeboten beim Tippen von / im Kanal.','Sus comandos, propuestos al escribir / en un canal.','I suoi comandi, proposti scrivendo / in un canale.','Его команды: появляются, когда в канале набирают /.')),
+   el('p',words('Limites : 12 messages en 10 secondes, 300 demandes par minute. 429 : attends un peu. 403 : pas le droit. Un bot ne lit jamais les messages privés.','Limits: 12 messages in 10 seconds, 300 requests a minute. 429: wait a little. 403: not allowed. A bot never reads private messages.','Grenzen: 12 Nachrichten in 10 Sekunden, 300 Anfragen pro Minute. 429: kurz warten. 403: nicht erlaubt. Ein Bot liest nie private Nachrichten.','Límites: 12 mensajes en 10 segundos, 300 peticiones por minuto. 429: espera un poco. 403: sin permiso. Un bot nunca lee mensajes privados.','Limiti: 12 messaggi in 10 secondi, 300 richieste al minuto. 429: aspetta un po’. 403: non consentito. Un bot non legge mai i messaggi privati.','Ограничения: 12 сообщений за 10 секунд, 300 запросов в минуту. 429: подожди. 403: нет прав. Бот никогда не читает личные сообщения.'),'club-note'));
+ return box
+}
+function botKey(name,key){
+ const box=el('div','','bot-key'),code=el('code',key),take=button('',()=>copy(key),'primary');take.append(icon('copy'),el('span',bw('copy')));
+ box.append(el('b',bw('key')+name),el('p',bw('once')),code,take);return box
+}
+async function botPortal(page,again,fresh){
+ const {bots,most}=await api('bots'),run=(state.clubs||[]).filter(c=>!c.brief&&c.can?.includes('rooms')),admin=state.user.role==='admin';
+ page.replaceChildren(el('p',bw('text'),'club-note'));if(fresh)page.append(botKey(fresh.name,fresh.key));
+ const make=el('form','','bot-new'),name=el('input'),about=el('input'),go=el('button',bw('make'),'primary');name.maxLength=24;name.minLength=3;name.pattern='[a-zA-Z0-9_.\\-]{3,24}';name.title=bw('nameRule');name.required=true;name.placeholder=bw('name');name.setAttribute('aria-label',bw('name'));about.maxLength=300;about.placeholder=bw('about');about.setAttribute('aria-label',bw('about'));go.type='submit';make.append(name,about,go);
+ make.onsubmit=async e=>{e.preventDefault();go.disabled=true;try{const made=await api('bots',{op:'create',name:name.value.trim(),about:about.value.trim()});await botPortal(page,again,{name:name.value.trim(),key:made.key})}catch(err){notify(err.status===409?bw('taken'):err.status===400?bw('nameRule'):err.message)}finally{go.disabled=false}};
+ if(bots.length<most)page.append(make);
+ const list=el('div','','bot-list');if(!bots.length)list.append(el('p',bw('none'),'club-note'));
+ for(const b of bots){
+   const card=el('details','','bot-card'),head=el('summary'),said=el('span','','bot-said'),body=el('div','','bot-body'),act=async(op,more={})=>{const got=await api('bots',{op,id:b.id,...more});state=await api('state');return got},reload=async(key)=>{await botPortal(page,again,key);const same=page.querySelector('[data-bot="'+b.id+'"]');if(same)same.open=true};
+   card.dataset.bot=b.id;said.append(el('b',b.name),el('small',b.about||(b.used?bw('seen')+new Date(b.used).toLocaleString(locale,{dateStyle:'short',timeStyle:'short'}):bw('never'))));head.append(avatar(b.name,false),said,el('span','BOT','bot-tag'));
+   const nick=el('input'),what=el('textarea'),open=el('label','','toggle'),mark=el('input'),keep=button('Enregistrer',async()=>{try{await act('save',{name:nick.value.trim(),about:what.value.trim(),public:mark.checked});avatarVersion.set(nick.value.trim(),Date.now());await reload()}catch(err){notify(err.status===409?bw('taken'):err.status===400?bw('nameRule'):err.message)}},'primary');
+   nick.value=b.name;nick.maxLength=24;nick.setAttribute('aria-label',bw('name'));what.value=b.about;what.maxLength=300;what.rows=2;what.setAttribute('aria-label',bw('about'));mark.type='checkbox';mark.checked=b.public;open.append(mark,bw('open'));
+   const pic=button('',()=>picker(async file=>{let p;try{p=await shrink(file,256,256)}catch{return badPic(2)}await act('save',{image:p.data});avatarVersion.set(b.name,Date.now());await reload()}));pic.append(icon('image'),bw('picture'));
+   const reset=button('',async()=>{if(confirm(bw('resetAsk')))await reload({name:b.name,key:(await act('reset')).key})}),drop=button('',async()=>{if(confirm(bw('dropAsk'))){await act('delete');await botPortal(page,again)}},'danger');reset.append(icon('lock'),bw('reset'));drop.append(icon('remove'),bw('drop'));
+   const where=el('div','','club-rows');for(const c of b.clubs){const row=el('div','','club-row');row.append(el('b',c.id?c.name:homeName()),button(bw('out'),async()=>{await act('out',{club:c.id});await reload()}));where.append(row)}
+   const free=[...(admin&&!b.clubs.some(c=>c.id===0)?[{id:0,name:homeName()}]:[]),...run.filter(c=>!b.clubs.some(x=>x.id===c.id))],to=el('select');to.setAttribute('aria-label',bw('add'));to.append(new Option(bw('add')+'…',''),...free.map(c=>new Option(c.name,c.id)));to.onchange=async()=>{if(to.value!==''){await act('add',{club:Number(to.value)});await reload()}};
+   const tools=el('div','','photo-actions');tools.append(keep,pic,reset,drop);body.append(nick,what,open,tools,el('h3',bw('where')),where,free.length?to:run.length||admin?'':el('p',bw('noClub'),'club-note'));card.append(head,body);list.append(card)
+ }
+ const docs=el('details','','bot-card'),title=el('summary');title.append(icon('code'),el('b',bw('docs')));docs.append(title,botManual());docs.open=!bots.length;page.append(list,docs)
+}
+// In the settings of a community: its bots, and those that may come.
+async function clubBots(page,club){
+ const list=el('div','','club-rows'),find=el('input'),label=el('label','','search');find.type='search';find.placeholder=bw('find');find.setAttribute('aria-label',bw('find'));label.append(icon('search'),find);page.append(el('p',bw('tabText'),'club-note'),label,list);
+ const draw=async()=>{const rows=await api('bots?club='+club+'&q='+encodeURIComponent(find.value.trim()));list.replaceChildren(...rows.sort((a,b)=>b.there-a.there).map(b=>{const row=el('div','','club-row'),said=el('span','','bot-said');said.append(el('b',b.name),el('small',[b.about,b.mine?bw('mine'):bw('by')+b.owner].filter(Boolean).join(' · ')));row.append(avatar(b.name),said,button(bw(b.there?'out':'put'),async()=>{await api('bots',{op:b.there?'out':'add',id:b.id,club});clubData.clear();state=await api('state');await draw()},b.there?'':'primary'));return row}));if(!rows.length)list.append(el('p',bw('none'),'club-note'))};
+ let timer;find.oninput=()=>{clearTimeout(timer);timer=setTimeout(draw,250)};await draw();
+ const portal=button('',()=>settingsPanel('bots'));portal.append(icon('code'),bw('title'));page.append(portal)
+}
 const optionTabs=()=>[
  [words('Mon profil','My profile','Mein Profil','Mi perfil','Il mio profilo','Мой профиль'),[
    ['profile','people',words('Nom et infos','Name and info','Name und Infos','Nombre e información','Nome e informazioni','Имя и сведения')],
@@ -1880,6 +2020,7 @@ const optionTabs=()=>[
    ['keys','keyboard',words('Raccourcis clavier','Keyboard shortcuts','Tastenkürzel','Atajos de teclado','Scorciatoie','Сочетания клавиш')],
    ...(directoryGame==='gta6'?[['runner','pad',rw('title')]]:[]),
    ['app','gear',words('Application Windows','Windows app','Windows-App','Aplicación de Windows','App Windows','Приложение Windows')]]],
+ [bw('group'),[['bots','code',bw('title')]]],
  [words('Compte et sécurité','Account and security','Konto und Sicherheit','Cuenta y seguridad','Account e sicurezza','Аккаунт и безопасность'),[
    ['privacy','eye',words('Confidentialité','Privacy','Privatsphäre','Privacidad','Privacy','Приватность')],
    ['security','lock',words('Mot de passe et appareils','Password and devices','Passwort und Geräte','Contraseña y dispositivos','Password e dispositivi','Пароль и устройства')]]]];
@@ -1943,6 +2084,7 @@ async function settingsPanel(tab='profile'){
    page.append(nameLabel,field(words('Humeur','Status','Status','Estado','Stato','Статус'),line),field(t('Bio'),bio),
      field(words('Liens','Links','Links','Enlaces','Link','Ссылки'),links),button1)
  }else if(tab==='linked')page.append(linkedBox());
+ else if(tab==='bots'){const box=el('div','','bot-page');page.append(box);await botPortal(box)}
  else if(tab==='photo'){
    let picture,serial=0;
    const colour=el('input');colour.type='color';colour.value=look.accent||'#62eaff';
@@ -2215,6 +2357,43 @@ function messageText(parent,text){
  }
  mentionText(parent,text.slice(start))
 }
+// The video that plays: a small window at the top right, above every page, until it is closed (31/12/2026, the user).
+// It never moves in the page: a frame that is moved starts again.
+let watched='';
+const marksWatched=()=>{for(const c of document.querySelectorAll('.youtube-card'))c.classList.toggle('on',c.dataset.video===watched)};
+function watch(id,start){
+ let box=$('watching');
+ if(!box){
+   box=el('section');box.id='watching';box.setAttribute('aria-label','YouTube');
+   const bar=el('div','','watch-bar'),big=ico(words('Agrandir ou réduire','Larger or smaller','Größer oder kleiner','Ampliar o reducir','Ingrandisci o riduci','Больше или меньше'),'screen',()=>{box.classList.toggle('big');keep('vl-watch-big',box.classList.contains('big'));seatWatch()}),shut=button('×',()=>{box.remove();watched='';marksWatched();seatWatch()});shut.className='watch-shut';shut.title=t('Fermer');shut.setAttribute('aria-label',t('Fermer'));
+   bar.append(icon('film'),el('b','YouTube'),big,shut);box.append(bar,el('div','','watch-face'));box.classList.toggle('big',saved('vl-watch-big',false)===true);
+   // Held by its bar, it goes where one wants.
+   bar.onpointerdown=e=>{
+     if(e.button||e.target.closest('button'))return;const r=box.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;bar.setPointerCapture(e.pointerId);box.classList.add('held');
+     bar.onpointermove=m=>{box.moved=[m.clientX-dx,m.clientY-dy];seatWatch()};
+     bar.onpointerup=bar.onpointercancel=()=>{bar.onpointermove=bar.onpointerup=bar.onpointercancel=null;box.classList.remove('held')}
+   };
+   bar.ondblclick=e=>{if(!e.target.closest('button')){box.moved=null;seatWatch()}};
+   document.body.append(box)
+ }
+ const player=el('iframe');player.title='YouTube';player.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';
+ player.referrerPolicy='strict-origin-when-cross-origin';player.allowFullscreen=true;
+ player.src='https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&playsinline=1&start='+start;
+ box.querySelector('.watch-face').replaceChildren(player);watched=id+'-'+start;marksWatched();seatWatch()
+}
+// Its place: under the menu, on the right; the column of the voice rooms makes room for it.
+function seatWatch(){
+ const box=$('watching'),side=$('right');side.style.paddingTop='';if(!box)return;
+ const room=side.getBoundingClientRect(),there=!box.moved&&room.width>200&&!side.classList.contains('open')&&room.right<=innerWidth+1&&!document.body.classList.contains('exploring');
+ box.style.width=there&&!box.classList.contains('big')?room.width+'px':'';
+ const w=box.offsetWidth,h=box.offsetHeight,most=[Math.max(0,innerWidth-w),Math.max(0,innerHeight-h)];
+ if(box.moved){box.style.left=Math.min(most[0],Math.max(0,box.moved[0]))+'px';box.style.top=Math.min(most[1],Math.max(0,box.moved[1]))+'px';return}
+ const top=there?room.top:Math.max(12,document.querySelector('main').getBoundingClientRect().top);
+ box.style.left=Math.max(0,(there?room.right:innerWidth-14)-w)+'px';box.style.top=Math.min(most[1],top)+'px';
+ if(there&&w<=room.width+2&&room.height-h>200)side.style.paddingTop=h+12+'px'
+}
+addEventListener('resize',()=>seatWatch());
+new MutationObserver(()=>seatWatch()).observe(document.body,{attributes:true,attributeFilter:['class']});
 function youtubeCard(raw){
  let url;try{url=new URL(raw)}catch{return null}
  if(url.protocol!=='https:')return null;
@@ -2232,13 +2411,8 @@ function youtubeCard(raw){
  const title=words('Lire sur cette page','Play here','Hier abspielen','Reproducir aquí','Riproduci qui','Смотреть здесь')+' · YouTube';
  const card=el('span','','youtube-card');
  card.dataset.video=id+'-'+start;
- const play=button('',()=>allowMedia(()=>{
-   const player=el('iframe');
-   player.title='YouTube';player.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';
-   player.referrerPolicy='strict-origin-when-cross-origin';player.allowFullscreen=true;
-   player.src='https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&playsinline=1&start='+start;
-   card.replaceChildren(player)
- }));
+ card.classList.toggle('on',watched===card.dataset.video);
+ const play=button('',()=>allowMedia(()=>watch(id,start)));
  play.setAttribute('aria-label',title);play.title=title;
  const img=new Image();img.loading='lazy';img.alt='';img.referrerPolicy='no-referrer';
  img.dataset.src='https://i.ytimg.com/vi/'+id+'/hqdefault.jpg';if(mediaAllowed())img.src=img.dataset.src;
@@ -2613,7 +2787,7 @@ async function readFeed(older,first){
  if(topic&&!batch.length&&!older){location.hash=room;return}
  const height=feed.scrollHeight;
  messages=older?[...batch,...messages]:batch;if(!older){keepFeed();roomLast.delete(roomKey());roomLast.set(roomKey(),batch.slice(-60));if(roomLast.size>40)roomLast.delete(roomLast.keys().next().value)}
- const timeline=$('posts'),playing=timeline.querySelector('.youtube-card iframe')||[...timeline.querySelectorAll('video.attachment')].find(v=>!v.paused);
+ const timeline=$('posts'),playing=[...timeline.querySelectorAll('video.attachment')].find(v=>!v.paused);
  if(!older&&playing&&timeline.lastElementChild?.dataset.message&&messages.length>1){
    const current=Array.from(timeline.children);
    if(current.length<messages.length&&current.every((node,i)=>node.dataset.message===String(messages[i].id)&&node.dataset.author===messages[i].name&&node.querySelector('p')?.dataset.raw===messages[i].body)){
@@ -3039,9 +3213,10 @@ function drawScreens(){
      if(id!==peer&&prefs.output&&video.setSinkId)video.setSinkId(prefs.output).catch(()=>{});
      const caption=el('figcaption');caption.append(el('span'),el('small'),el('small','','rate'));tile.append(video,caption);
      let change=null;if(id===peer){change=button('',()=>display?.music?musicPage():startShare(true),'share-change');change.append(icon('screen'),el('span',words('Changer','Change','Wechseln','Cambiar','Cambia','Сменить')))}
-     grid.append(tile);stageActs(tile,video,change)
+     if(id!==peer){change=button('',()=>askWheel(id),'ask-wheel');change.dataset.id=id}
+     grid.append(tile);stageActs(tile,video,change);paintWheel()
    }
-   tile.classList.toggle('music',music);musicBar(tile,id,music);
+   tile.classList.toggle('music',music);musicBar(tile,id,music);if(music&&wheel?.id===id)wheelEnd();
    const video=tile.firstChild,quiet=String(id===peer||silent);
    tile.querySelector('figcaption').firstChild.textContent=music?'🎵 '+name:name;hearScreen(id,id===peer?display:media);
    if(video.srcObject!==media)video.srcObject=media;
@@ -3097,6 +3272,7 @@ function windowGone(){
 async function stopScreen(){
  sharingRequest++;closeSound();
  if(!display)return;
+ guestEnd();
  if(hold){clearInterval(hold.tick);hold.track.stop();hold=null}clearTimeout(holdEnd);
  display.getTracks().forEach(x=>x.stop());display=null;
  for(const p of peers.values())for(const s of [p.sender,p.soundSender])s?.replaceTrack(null).catch(()=>{});
@@ -3298,13 +3474,106 @@ function voiceList(){
 }
 function forget(id){
  const p=peers.get(id);if(!p)return;
+ if(guest?.id===id)guestEnd();if(wheel?.id===id)wheelEnd();
  sensors.get(id)?.source.disconnect();sensors.delete(id);
  clearTimeout(p.retry);clearTimeout(p.deadline);p.pc.onconnectionstatechange=null;p.pc.close();p.audio.srcObject=null;p.audio.remove();peers.delete(id)
 }
 function sendSignal(to,signal){return api('signal',{peer,to,signal}).catch(()=>{if(joined&&peers.has(to))notify('Connexion audio impossible.')})}
+// --- Help on the other PC (31/12/2026, the user): during a call, somebody who watches a friend's whole screen asks for the mouse and the
+// keyboard. The wishes go straight from one PC to the other, encrypted, beside the voice. The yes is given in a window of the Windows
+// application, each time (control.inc); this page alone can move nothing.
+const hw=k=>({ask:words('Demander le contrôle','Ask for control','Steuerung anfragen','Pedir el control','Chiedi il controllo','Попросить управление'),
+ stop:words('Rendre le contrôle','Give control back','Steuerung zurückgeben','Devolver el control','Restituisci il controllo','Вернуть управление'),
+ wait:words('Demande envoyée. À ton ami d’accepter sur son PC.','Request sent. Your friend has to accept on their PC.','Anfrage gesendet. Dein Freund muss sie auf seinem PC annehmen.','Solicitud enviada. Tu amigo debe aceptar en su PC.','Richiesta inviata. Il tuo amico deve accettare sul suo PC.','Запрос отправлен. Друг должен принять его на своём ПК.'),
+ yes:words('Tu contrôles son PC : clique dans l’image, puis souris et clavier vont là-bas.','You control their PC: click in the picture, then mouse and keyboard go there.','Du steuerst seinen PC: Klicke ins Bild, dann gehen Maus und Tastatur dorthin.','Controlas su PC: haz clic en la imagen y el ratón y el teclado irán allí.','Controlli il suo PC: clicca nell’immagine, poi mouse e tastiera vanno lì.','Ты управляешь его ПК: нажми на картинку, и мышь с клавиатурой будут там.'),
+ no:words('Demande refusée','Request refused','Anfrage abgelehnt','Solicitud rechazada','Richiesta rifiutata','Запрос отклонён'),
+ off:words('Le contrôle est terminé','Control has ended','Die Steuerung ist beendet','El control ha terminado','Il controllo è terminato','Управление завершено'),
+ app:words('Ton ami doit utiliser l’application VIceLink pour Windows, à jour.','Your friend needs the up-to-date VIceLink app for Windows.','Dein Freund braucht die aktuelle VIceLink-App für Windows.','Tu amigo necesita la aplicación VIceLink para Windows actualizada.','Il tuo amico deve usare l’app VIceLink per Windows aggiornata.','Другу нужна свежая версия приложения VIceLink для Windows.'),
+ screen:words('Ton ami doit partager un écran entier, pas une fenêtre.','Your friend must share a whole screen, not a window.','Dein Freund muss einen ganzen Bildschirm teilen, kein Fenster.','Tu amigo debe compartir una pantalla completa, no una ventana.','Il tuo amico deve condividere uno schermo intero, non una finestra.','Друг должен показывать весь экран, а не окно.'),
+ busy:words('Attends un peu avant de redemander.','Wait a little before asking again.','Warte kurz, bevor du erneut fragst.','Espera un poco antes de volver a pedirlo.','Aspetta un po’ prima di chiedere di nuovo.','Подожди немного, прежде чем просить снова.'),
+ old:words('La liaison n’est pas prête, ou la version de ton ami est trop ancienne.','The link is not ready, or your friend’s version is too old.','Die Verbindung ist nicht bereit oder die Version deines Freundes ist zu alt.','La conexión no está lista o la versión de tu amigo es antigua.','Il collegamento non è pronto o la versione del tuo amico è vecchia.','Связь не готова, или у друга старая версия.')})[k];
+// "guest": who controls this PC, or asks to. "wheel": the PC this page controls, or asked for.
+let guest=null,wheel=null;const askedAt=new Map();
+const friendIn=id=>{const name=state.voice.find(v=>v.id===id)?.name;return (state.friends||[]).find(f=>f.ok&&f.name===name)};
+const tellWheel=(id,what)=>{const c=peers.get(id)?.control;if(c?.readyState!=='open')return false;try{c.send(JSON.stringify(what));return true}catch{return false}};
+function guestEnd(tell=true){if(!guest)return;const g=guest;guest=null;clearInterval(g.tick);if(tell)tellWheel(g.id,{q:'off'});desktopApp?.postMessage('CONTROL\tstop')}
+function wheelEnd(tell=true){if(!wheel)return;const old=wheel;wheel=null;clearTimeout(old.late);old.free?.();if(tell)tellWheel(old.id,{q:'off'});paintWheel()}
+function askWheel(id){
+ if(wheel?.id===id)return wheelEnd();
+ wheelEnd();if(!tellWheel(id,{q:'ask'}))return notify(hw('old'));
+ wheel={id,on:false};wheel.late=setTimeout(()=>{if(wheel?.id===id&&!wheel.on){wheelEnd();notify(hw('no'))}},36000);paintWheel();notify(hw('wait'))
+}
+// The answer of the Windows application of this PC.
+function guestSays(what){
+ if(!guest)return what==='yes'&&desktopApp.postMessage('CONTROL\tstop');
+ if(what==='yes'){
+   // The call or the sharing may have ended while the question was on the screen.
+   if(!display||!peers.has(guest.id))return guestEnd();
+   guest.on=true;tellWheel(guest.id,{q:'yes'});guest.tick=setInterval(()=>{if(!display||picture()!==guest?.track||peers.get(guest.id)?.control?.readyState!=='open')guestEnd();else desktopApp.postMessage('CONTROL\tlive')},2000)
+ }else{const id=guest.id,on=guest.on;clearInterval(guest.tick);guest=null;tellWheel(id,{q:on?'off':'no'});if(on)notify(hw('off'))}
+}
+const whole=n=>Number.isInteger(n)&&Math.abs(n)<=65535;
+function wheelWord(id,text){
+ if(text.length>300)return;let m;try{m=JSON.parse(text)}catch{return}
+ if(Array.isArray(m)){
+   if(!guest?.on||guest.id!==id)return;const [k,a,b]=m;
+   if(k==='t'){if(typeof a==='string'&&a.length&&a.length<5&&!/[\x00-\x1f]/.test(a))desktopApp.postMessage('CONTROL\tt\t'+a)}
+   else if(['m','b','w','k'].includes(k)&&whole(a)&&whole(b))desktopApp.postMessage('CONTROL\t'+k+'\t'+a+'\t'+b);
+   return
+ }
+ const q=m?.q;
+ if(q==='ask'){
+   const f=friendIn(id),name=state.voice.find(v=>v.id===id)?.name,shot=display?.getVideoTracks()[0];
+   if(!f)return tellWheel(id,{q:'no'});
+   if(!appSince(1,5,2))return tellWheel(id,{q:'app'});
+   if(!shot||hold||shot.getSettings().displaySurface!=='monitor')return tellWheel(id,{q:'screen'});
+   if(guest||Date.now()-(askedAt.get(name)||0)<15000)return tellWheel(id,{q:'busy'});
+   askedAt.set(name,Date.now());guest={id,on:false,track:picture()};if(disturbed())joinChime();
+   desktopApp.postMessage('CONTROL\task\t'+(/^screen:(\d+)/.exec(shot.label)?.[1]??-1)+'\t'+name)
+ }else if(q==='off'&&guest?.id===id)guestEnd(false);
+ else if(wheel?.id===id&&['yes','no','off','app','screen','busy'].includes(q)){
+   if(q==='yes'){if(wheel.on)return;clearTimeout(wheel.late);wheel.on=true;paintWheel();takeWheel()}else wheelEnd(false);
+   notify(hw(q))
+ }
+}
+function paintWheel(){
+ for(const b of document.querySelectorAll('.ask-wheel')){const mine=wheel?.id===b.dataset.id;b.hidden=!friendIn(b.dataset.id);b.classList.toggle('on',mine);b.replaceChildren(icon('mouse'),el('span',hw(mine?'stop':'ask')));b.title=hw(mine?'stop':'ask')}
+ for(const x of $('screens').children)x.classList.toggle('driven',!!wheel?.on&&wheel.id===x.dataset.id)
+}
+// The mouse and the keyboard over the picture go to the other PC. Outside of it they stay here.
+function takeWheel(){
+ const id=wheel.id,tile=[...$('screens').children].find(x=>x.dataset.id===id),video=tile?.querySelector('video');if(!video)return wheelEnd();
+ const pad=el('div','','wheel-pad'),down=new Set(),pressed=new Set(),send=(...m)=>tellWheel(id,m);pad.tabIndex=0;pad.setAttribute('role','application');pad.setAttribute('aria-label',hw('yes'));tile.append(pad);
+ let next=null,frame=0;
+ const at=(e,edge)=>{
+   // The picture stands in the middle of the player: its black borders are not the screen.
+   const r=video.getBoundingClientRect(),w=video.videoWidth||16,h=video.videoHeight||9,k=Math.min(r.width/w,r.height/h),x=(e.clientX-r.left-(r.width-w*k)/2)/(w*k),y=(e.clientY-r.top-(r.height-h*k)/2)/(h*k);
+   if(!edge&&(x<0||y<0||x>1||y>1))return null;return [x,y].map(n=>Math.round(Math.min(1,Math.max(0,n))*65535))
+ };
+ const flush=()=>{cancelAnimationFrame(frame);frame=0;if(next){send('m',...next);next=null}};
+ const let_go=()=>{flush();for(const b of down)send('b',b,0);for(const k of pressed)send('k',k,0);down.clear();pressed.clear()};
+ pad.onpointermove=e=>{const p=at(e,down.size);if(p){next=p;frame||=requestAnimationFrame(flush)}};
+ pad.onpointerdown=e=>{pad.focus();const p=at(e);if(!p)return;pad.setPointerCapture(e.pointerId);next=p;flush();down.add(e.button);send('b',e.button,1)};
+ // With a second button already down, the browser only says that the pointer moved.
+ pad.onmousedown=e=>{e.preventDefault();if(!down.has(e.button)&&at(e)){flush();down.add(e.button);send('b',e.button,1)}};
+ pad.onmouseup=e=>{e.preventDefault();if(down.delete(e.button)){const p=at(e,true);next=p;flush();send('b',e.button,0)}};
+ pad.onpointercancel=let_go;pad.oncontextmenu=e=>e.preventDefault();pad.onauxclick=e=>e.preventDefault();
+ pad.addEventListener('wheel',e=>{e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?800:1.2;flush();send('w',...[e.deltaX,e.deltaY].map(n=>Math.round(Math.max(-1200,Math.min(1200,n*k)))))},{passive:false});
+ pad.onkeydown=e=>{
+   e.preventDefault();e.stopPropagation();if(e.isComposing)return;
+   const alt=e.getModifierState('AltGraph');if(e.key==='AltGraph'){if(pressed.delete(17))send('k',17,0);return}
+   if([...e.key].length===1&&(alt||!e.ctrlKey&&!e.altKey&&!e.metaKey))return send('t',e.key);
+   const vk=e.keyCode;if(vk>7&&vk<255&&vk!==229){pressed.add(vk);send('k',vk,1)}
+ };
+ pad.onkeyup=e=>{e.preventDefault();e.stopPropagation();if(pressed.delete(e.keyCode))send('k',e.keyCode,0)};
+ pad.onblur=let_go;
+ wheel.free=()=>{let_go();cancelAnimationFrame(frame);pad.remove()};pad.focus()
+}
 function connect(id){
  if(peers.has(id))return peers.get(id);
  const pc=new RTCPeerConnection({iceServers:ice}),audio=el('audio'),p={pc,audio,queue:[]};
+ p.control=pc.createDataChannel('control',{negotiated:true,id:7});p.control.onmessage=e=>{if(peers.get(id)===p&&typeof e.data==='string')wheelWord(id,e.data)};
+ p.control.onclose=()=>{if(guest?.id===id)guestEnd(false);if(wheel?.id===id)wheelEnd(false)};
  if(prefs.output&&audio.setSinkId)audio.setSinkId(prefs.output).catch(()=>notify('Connexion audio impossible.'));
  audio.autoplay=true;audio.muted=silent;audio.volume=prefs.volume;$('audio').append(audio);peers.set(id,p);
  pc.ontrack=e=>{
@@ -3410,7 +3679,7 @@ function offerCall(){
  box.replaceChildren(shut,el('b',words('Tu étais en vocal','You were in a call','Du warst im Gespräch','Estabas en una llamada','Eri in chiamata','Ты был в звонке')),el('p',(club?club.name+' · ':'')+label(c.room)+(there.length?' · '+there.slice(0,3).join(', '):'')),line);box.hidden=false
 }
 async function resumeCall(tries=0){
- const c=cutCall;if(!c||joined||Date.now()-c.at>120000||!state.access.includes(c.room)){cutCall=null;return}
+ const c=cutCall;if(!c||joined||Date.now()-c.at>120000||!callWith(c.room)&&!state.access.includes(c.room)){cutCall=null;return}
  await new Promise(done=>setTimeout(done,tries?2000:300+Math.random()*900));if(cutCall!==c||joined||!peer)return;
  try{await join(c.room,true)}catch{}
  if(joined){cutCall=null;if(c.muted&&stream?.getAudioTracks()[0]?.enabled)$('mic').click()}else if(tries<12)resumeCall(tries+1);else cutCall=null
@@ -3542,6 +3811,7 @@ function appMessage(all){
  if(action==='WEB')return webMessage([a,b,c,d,e,f]);
  if(action==='TABKEY'&&state?.user&&tabs)return tabKeys[a]?.();
  if(action==='PCM')return soundPacket(a);
+ if(action==='CONTROL')return guestSays(a);
  if(action==='SOUND')return soundSays?.(a==='1');
  if(action==='SOUNDS')return $('music-list')?.fill(all.slice(1).filter(Boolean));
  if(action==='KEY'&&joined)Object.values(keyActions)[a-1]?.();
@@ -3731,7 +4001,7 @@ const clubWords={
  anyInvite:['Tous les membres peuvent inviter','All members can invite','Alle Mitglieder dürfen einladen','Todos los miembros pueden invitar','Tutti i membri possono invitare','Приглашать могут все участники'],
  used:['utilisée','used','genutzt','usada','usato','использовано'],
  until:['jusqu’au','until','bis','hasta el','fino al','до'],
- tabSmiles:['Emojis et stickers','Emojis and stickers','Emojis und Sticker','Emojis y stickers','Emoji e sticker','Эмодзи и стикеры'],tabLook:['Apparence','Look','Aussehen','Aspecto','Aspetto','Вид'],tabRooms:['Salons','Channels','Kanäle','Canales','Canali','Каналы'],tabPeople:['Membres','Members','Mitglieder','Miembros','Membri','Участники'],tabInvites:['Invitations','Invites','Einladungen','Invitaciones','Inviti','Приглашения'],tabMore:['Plus','More','Mehr','Más','Altro','Ещё'],
+ tabBots:['Bots','Bots','Bots','Bots','Bot','Боты'],tabSmiles:['Emojis et stickers','Emojis and stickers','Emojis und Sticker','Emojis y stickers','Emoji e sticker','Эмодзи и стикеры'],tabLook:['Apparence','Look','Aussehen','Aspecto','Aspetto','Вид'],tabRooms:['Salons','Channels','Kanäle','Canales','Canali','Каналы'],tabPeople:['Membres','Members','Mitglieder','Miembros','Membri','Участники'],tabInvites:['Invitations','Invites','Einladungen','Invitaciones','Inviti','Приглашения'],tabMore:['Plus','More','Mehr','Más','Altro','Ещё'],
  addRoom:['Ajouter un salon','Add a channel','Kanal hinzufügen','Añadir un canal','Aggiungi un canale','Добавить канал'],
  text:['Écrit','Text','Text','Texto','Testo','Текст'],voice:['Vocal','Voice','Sprache','Voz','Voce','Голос'],
  seats:['Places','Seats','Plätze','Plazas','Posti','Мест'],
@@ -4032,7 +4302,7 @@ function artThumb(key,title,first,again){
  return box
 }
 // The centre of a community: its banner and its logo on top, everything there is to change on the left.
-const centreIcons={smiles:'smile',look:'image',rooms:'hash',roles:'crown',people:'people',invites:'link',more:'gear'};
+const centreIcons={smiles:'smile',look:'image',rooms:'hash',roles:'crown',people:'people',invites:'link',bots:'code',more:'gear'};
 function centreShow(name,{rename,tabs,tab,go,picture,face,line,banner,logo,clear},page){
  const wrap=el('div','','options centre'),nav=el('nav','','options-nav'),body=el('div','','options-body'),top=el('div','','centre-top'),text=el('div'),acts=el('div','','centre-acts');
  for(const [key,title] of tabs){const b=button('',()=>go(key));b.append(icon(centreIcons[key]||'gear'),el('span',w(title)));b.setAttribute('aria-pressed',String(key===tab));nav.append(b)}
@@ -4169,7 +4439,7 @@ async function loadClub(id){
 }
 // --- Our own right click ------------------------------------------------------------------------------
 // What is under the mouse says what the menu offers. Shift + right click keeps the browser's own (spelling, for instance).
-Object.assign(paths,{online:'M20 12a8 8 0 1 1-16 0a8 8 0 1 1 16 0M8.500 12L11 14.500L15.500 10',busy:'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M7.500 12H16.500',cross:'M5 5L19 19M19 5L5 19',reply:'M9 5L3 11L9 17M3 11H14Q21 11 21 19',open:'M14 4H20V10M20 4L11 13M18 14V20H4V6H10',download:'M12 3V15M7 10L12 15L17 10M4 20H20',copy:'M8 8H20V21H8ZM16 8V3H4V16H8',grid:'M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z',id:'M3 5H21V19H3ZM7 9V15M11 9V15M11 9H13Q17 9 17 12T13 15H11',unpin:'M3 3L21 21M9 4H15L16 11L18 14H13M11 14H6L8 11L8.500 8M12 14V21'});
+Object.assign(paths,{mouse:'M12 3a6 6 0 0 1 6 6v6a6 6 0 0 1-12 0V9a6 6 0 0 1 6-6M12 7v4',online:'M20 12a8 8 0 1 1-16 0a8 8 0 1 1 16 0M8.500 12L11 14.500L15.500 10',busy:'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M7.500 12H16.500',cross:'M5 5L19 19M19 5L5 19',reply:'M9 5L3 11L9 17M3 11H14Q21 11 21 19',open:'M14 4H20V10M20 4L11 13M18 14V20H4V6H10',download:'M12 3V15M7 10L12 15L17 10M4 20H20',copy:'M8 8H20V21H8ZM16 8V3H4V16H8',grid:'M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z',id:'M3 5H21V19H3ZM7 9V15M11 9V15M11 9H13Q17 9 17 12T13 15H11',unpin:'M3 3L21 21M9 4H15L16 11L18 14H13M11 14H6L8 11L8.500 8M12 14V21'});
 const mWords=k=>({copy:words('Copier','Copy','Kopieren','Copiar','Copia','Копировать'),cut:words('Couper','Cut','Ausschneiden','Cortar','Taglia','Вырезать'),paste:words('Coller','Paste','Einfügen','Pegar','Incolla','Вставить'),all:words('Tout sélectionner','Select all','Alles auswählen','Seleccionar todo','Seleziona tutto','Выделить всё'),
  copyText:words('Copier le texte','Copy the text','Text kopieren','Copiar el texto','Copia il testo','Копировать текст'),msgLink:words('Copier le lien du message','Copy the message link','Nachrichtenlink kopieren','Copiar el enlace del mensaje','Copia il link del messaggio','Копировать ссылку на сообщение'),
  msgId:words('Copier l’ID du message','Copy the message ID','Nachrichten-ID kopieren','Copiar el ID del mensaje','Copia l’ID del messaggio','Копировать ID сообщения'),pic:words('Copier l’image','Copy the picture','Bild kopieren','Copiar la imagen','Copia l’immagine','Копировать картинку'),picSave:words('Enregistrer l’image','Save the picture','Bild speichern','Guardar la imagen','Salva l’immagine','Сохранить картинку'),
@@ -4205,7 +4475,7 @@ function menuFor(target){
    return [[some&&!secret&&['edit',mWords('cut'),()=>{navigator.clipboard.writeText(chosen()).then(()=>put(''),()=>{})}],some&&!secret&&['copy',mWords('copy'),()=>copy(chosen())],!field.readOnly&&['box',mWords('paste'),async()=>{try{put(await navigator.clipboard.readText())}catch{field.focus();notify(mWords('keys'))}}]],[field.value&&['check',mWords('all'),()=>{field.focus();field.select()}]]]
  }
  if(picked)groups.push([['copy',mWords('copy'),()=>copy(picked)]]);
- const img=target.closest('img'),big=img&&(img.matches('.attachment,.gif,.sticker')||img.closest('.clip-page,.dmBubble,.creation,.shot-page')||img.naturalWidth>=200&&img.offsetWidth>=160)&&!img.closest('.club-pill,.avatar');
+ const img=target.closest('img'),big=img&&(img.matches('.attachment,.gif,.sticker')||img.closest('.clip-page,.dmPost,.creation,.shot-page')||img.naturalWidth>=200&&img.offsetWidth>=160)&&!img.closest('.club-pill,.avatar');
  if(big){const src=img.currentSrc||img.src;groups.push([['image',mWords('pic'),()=>copyPicture(src)],['download',mWords('picSave'),()=>{const a=el('a');a.href=src;a.download='VIceLink-'+Date.now();a.target='_blank';a.rel='noopener';document.body.append(a);a.click();a.remove()}]])}
  const a=target.closest('a[href]');if(a&&!big&&/^https?:/.test(a.href))groups.push([['globe',mWords('openLink'),()=>a.click()],['link',mWords('link'),()=>copy(a.href)]]);
  const post=target.closest('#posts [data-message]'),m=post&&messages.find(x=>x.id===Number(post.dataset.message));
@@ -4221,8 +4491,9 @@ function menuFor(target){
    groups.push([may&&['reply',mWords('reply'),()=>answer(m)],smile&&state.user&&['smile',mWords('react'),()=>smile.click()],!picked&&text&&['copy',mWords('copyText'),()=>copy(text)],['link',mWords('msgLink'),()=>copy(messageAddress(m.id))],['id',mWords('msgId'),()=>copy(String(m.id))]],
      [edit&&['edit',t('Modifier'),()=>edit.click()],drop&&['remove',t('Supprimer'),()=>drop.click(),'danger']]);
  }
- const bubble=target.closest('.dmBubble');
- if(bubble?.reply){const text=bubble.querySelector('.dm-text')?.innerText.trim();groups.push([['reply',mWords('reply'),()=>bubble.reply()],!picked&&text&&['copy',mWords('copyText'),()=>copy(text)]])}
+ const said=target.closest('.dmPost');
+ if(said?.reply&&!name){const text=said.querySelector('.dm-text')?.innerText.trim(),drop=said.querySelector('[data-act=remove]'),edit=said.querySelector('[data-act=edit]'),smile=said.querySelector('.add-reaction');
+   groups.push([['reply',mWords('reply'),()=>said.reply()],smile&&['smile',mWords('react'),()=>smile.click()],!picked&&text&&['copy',mWords('copyText'),()=>copy(text)]],[edit&&['edit',t('Modifier'),()=>edit.click()],drop&&['remove',t('Supprimer'),()=>drop.click(),'danger']])}
  if(pill){
    const id=Number(pill.dataset.club),c=id&&myClub(id),off=(myOrder().off||[]).includes(id);
    groups.push([['open',mWords('open'),()=>c?openClub(c):location.hash='general'],c?.code&&['people',w('invite'),()=>clubShare(c)],c&&['gear',w(clubTabs(c).length?'manage':'infos'),()=>clubManage(id)]],
@@ -4358,7 +4629,9 @@ async function exploreList(next=false){
 }
 const openClub=c=>location.hash=clubHome(c);
 // A lobby is entered by its voice room, at once.
-async function lobbyVoice(id){const c=myClub(id);if(!c?.brief)return;keep('vl-lobby',id);const v=lobbyRoom(c,true);if(v&&joined!==v)await join(v)}
+async function lobbyVoice(id,stay=false){const c=myClub(id);if(!c?.brief)return;keep('vl-lobby',id);const v=lobbyRoom(c,true);if(!v||joined===v)return;
+ if(joined&&stay)return notify(words('Tu restes dans ton vocal. Clique sur celui du lobby pour y aller.','You stay in your call. Click the one of the lobby to go there.','Du bleibst in deinem Gespräch. Klicke auf das der Lobby, um zu wechseln.','Sigues en tu llamada. Haz clic en la del lobby para ir.','Resti nella tua chiamata. Clicca su quella della lobby per andarci.','Ты остаёшься в своём звонке. Нажми на звонок лобби, чтобы перейти.'));
+ await join(v)}
 async function enterClub(what){
  if(!state.user){try{sessionStorage.setItem('vi-club',JSON.stringify(what))}catch{}return auth(true)}
  try{
@@ -4736,7 +5009,7 @@ function eventsPage(id,edit){
  if(!c.events?.length)page.append(el('p',ew('none'),'club-empty'));show(ew('title')+' · '+c.name,page)
 }
 // Each tab appears for the people who have the right to use it.
-const clubTabs=c=>!ordinary()?[]:c.brief?[['look','tabLook',c.can.includes('look')]].filter(x=>x[2]):[['look','tabLook',c.can.includes('look')],['smiles','tabSmiles',c.can.includes('look')],['rooms','tabRooms',c.can.includes('rooms')],['roles','tabRoles',c.role==='owner'],['people','tabPeople',c.role==='owner'||c.can.includes('moderate')],['invites','tabInvites',c.can.includes('invite')]].filter(x=>x[2]);
+const clubTabs=c=>!ordinary()?[]:c.brief?[['look','tabLook',c.can.includes('look')]].filter(x=>x[2]):[['look','tabLook',c.can.includes('look')],['smiles','tabSmiles',c.can.includes('look')],['rooms','tabRooms',c.can.includes('rooms')],['roles','tabRoles',c.role==='owner'],['people','tabPeople',c.role==='owner'||c.can.includes('moderate')],['invites','tabInvites',c.can.includes('invite')],['bots','tabBots',c.can.includes('rooms')]].filter(x=>x[2]);
 // What each role may do in a channel. Every line starts as "Everyone".
 const permWords={write:['Écrire','Send messages','Schreiben','Escribir','Scrivere','Писать'],topic:['Créer des sujets','Create topics','Themen erstellen','Crear temas','Creare argomenti','Создавать темы'],media:['Images, vidéos, GIF et stickers','Pictures, videos, GIFs and stickers','Bilder, Videos, GIFs und Sticker','Imágenes, vídeos, GIF y stickers','Immagini, video, GIF e sticker','Картинки, видео, GIF и стикеры'],links:['Envoyer des liens','Send links','Links senden','Enviar enlaces','Inviare link','Отправлять ссылки'],react:['Réagir','React','Reagieren','Reaccionar','Reagire','Ставить реакции'],
  enter:['Entrer dans le vocal','Join the voice room','Sprachraum betreten','Entrar en la sala de voz','Entrare nella stanza vocale','Входить в голосовую'],speak:['Parler','Speak','Sprechen','Hablar','Parlare','Говорить'],share:['Partager son écran','Share their screen','Bildschirm teilen','Compartir pantalla','Condividere lo schermo','Показывать экран']};
@@ -4901,6 +5174,7 @@ async function clubManage(id,tab,open){
    }
    if(data.list?.length)page.append(list)
  }
+ if(tab==='bots')await clubBots(page,id);
  if(tab==='more'){
    const line=el('div','','photo-actions');
    if(tabs.length===1){page.append(clubCard(c));if(c.code)page.append(codeLines(c.code))}
@@ -5231,7 +5505,7 @@ function lobbyForm(){
      state=await api('state');keep('vl-lobby',id);const c=myClub(id);let told=0;
      // The invitation goes as a private message, encrypted like the others: only when this device holds the key.
      if(picked.size&&await keyState().catch(()=>'')==='ready')for(const peer of picked)try{const {key}=await api('dm?peer='+peer);await api('dm',{op:'send',peer,text:await sealMessage(gw('come')+' '+inviteLink(c.code),peer,key)});told++}catch{}
-     $('modal').close();location.hash=target;route();lobbyVoice(id).catch(e=>notify(e.message));
+     $('modal').close();location.hash=target;route();lobbyVoice(id,true).catch(e=>notify(e.message));
      if(!told||told<picked.size)clubShare(c,true)
    }catch(err){notify(err.status===409?w('tooMany'):err.message)}finally{go.disabled=false}
  };
@@ -5860,7 +6134,8 @@ async function init(){
    if(sending)return;
    if(!fresh.user)return location.reload();
    state=fresh;adminButton();
-   if(joined&&(!state.access.includes(joined)||state.locked.includes(joined)))await leave();
+   // A private call is in no list of channels: it stays (31/12/2026: making a community cut it).
+   if(joined&&!callWith(joined)&&(!state.access.includes(joined)||state.locked.includes(joined)))await leave();
    // What is being written stays, unless the channel itself is gone.
    clubData.clear();route(state.access.includes(room));presence(state)
  });
@@ -5872,7 +6147,7 @@ async function init(){
    if(msg&&row){msg.reactions=update.items;paintReactions(row,msg,room)}
  });
  live.addEventListener('friends',e=>{
-   const {list,asked}=JSON.parse(e.data);state.friends=list;
+   const {list,asked}=JSON.parse(e.data);state.friends=list;paintWheel();
    if(asked){if(disturbed())joinChime();notify(dw('wants',asked));toast('VIceLink',dw('wants',asked),'messages','friend')}
    dmBadge();drawInbox();$('dmThread')?.heading()
  });

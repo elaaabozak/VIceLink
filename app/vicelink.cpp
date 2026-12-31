@@ -510,6 +510,7 @@ static void Toast(const std::wstring& s){
     SetWindowLongPtrW(c->w,GWLP_USERDATA,(LONG_PTR)c);DWORD square=1;DwmSetWindowAttribute(c->w,33,&square,sizeof square);   // square, as in the game
     gCards.push_back(c);PlaceCards();SetTimer(c->w,1,15,nullptr);
 }
+#include "control.inc"
 static bool AutoStart(){return RegGetValueW(HKEY_CURRENT_USER,kRun,kName,RRF_RT_REG_SZ,nullptr,nullptr,nullptr)==ERROR_SUCCESS;}
 static void ToggleAutoStart(){
     if(AutoStart()){RegDeleteKeyValueW(HKEY_CURRENT_USER,kRun,kName);return;}
@@ -750,7 +751,7 @@ static HRESULT Ready(HRESULT hr,ICoreWebView2Controller* c){
         [](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* a)->HRESULT{
             LPWSTR p=nullptr;a->get_Uri(&p);std::wstring u=Take(p);
             if(!Inside(u)){a->put_Cancel(TRUE);Outside(u);}
-            else{gFront=0;Fit();}   // the page shows its site again when it is ready
+            else{if(u.find(L'#')==std::wstring::npos)help::End(nullptr);gFront=0;Fit();}   // the page shows its site again when it is ready
             return S_OK;}),&t);
     gPage->add_NavigationCompleted(Make<ICoreWebView2NavigationCompletedEventHandler,ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs*>(
         [](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* a)->HRESULT{
@@ -785,7 +786,8 @@ static HRESULT Ready(HRESULT hr,ICoreWebView2Controller* c){
             if(Starts(s,L"SOUND\t"))SoundOrder(s.substr(6));
             if(Starts(s,L"GAMES\t"))TakeGames(s.substr(6));
             if(Starts(s,L"GAMEICON\t"))GameIcon(s.substr(9));
-            if(s==L"CALL\t0"){gCall=false;vl_sound::Stop();if(gTalk){gTalk=0;TrayDot();}}
+            if(Starts(s,L"CONTROL\t"))help::Order(s.substr(8));
+            if(s==L"CALL\t0"){gCall=false;help::End(nullptr);vl_sound::Stop();if(gTalk){gTalk=0;TrayDot();}}
             if(s.size()==6&&Starts(s,L"TALK\t")&&s[5]>=L'0'&&s[5]<=L'2'&&gTalk!=s[5]-L'0'){gTalk=s[5]-L'0';TrayDot();}
             if(Starts(s,L"KEEP\t")){size_t at=s.find(L'\t',5);if(at!=std::wstring::npos)Keep(s.substr(5,at-5),s.substr(at+1));}
             if(Starts(s,L"ROOMS\t"))Sweep(s.substr(6)+L",");
@@ -818,6 +820,7 @@ static HRESULT Ready(HRESULT hr,ICoreWebView2Controller* c){
     gPage->add_ProcessFailed(Make<ICoreWebView2ProcessFailedEventHandler,ICoreWebView2*,ICoreWebView2ProcessFailedEventArgs*>(
         [](ICoreWebView2*,ICoreWebView2ProcessFailedEventArgs* a)->HRESULT{
             COREWEBVIEW2_PROCESS_FAILED_KIND k{};a->get_ProcessFailedKind(&k);
+            help::End(nullptr);
             if(k==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED)gPage->Reload();
             else if(k==COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED){gQuit=true;DestroyWindow(gWnd);}
             return S_OK;}),&t);
@@ -934,7 +937,7 @@ static LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b){
     case WM_ENDSESSION:if(a){SavePlace();gQuit=true;DestroyWindow(w);}return 0;
     case WM_DESTROY:
         if(IsWindowVisible(w))SavePlace();
-        over::End();FreeKeys();Tray(NIM_DELETE);DropSites();if(gCtrl)gCtrl->Close();PostQuitMessage(0);return 0;
+        help::End(nullptr);over::End();FreeKeys();Tray(NIM_DELETE);DropSites();if(gCtrl)gCtrl->Close();PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(w,m,a,b);
 }
