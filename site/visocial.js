@@ -862,13 +862,17 @@ document.addEventListener('keydown',e=>{
      voice:()=>{const n=[...document.querySelectorAll('#voiceRooms [data-voice]')].find(b=>b.dataset.voice===node.dataset.voice);return n?.querySelector('.vcard')||n},club:()=>document.querySelector('#clubs [data-club="'+node.dataset.club+'"]')}[kind];
  moveDone(kind,node,was);again()?.focus();$('order-said').textContent=w('orderMoved',name,spot)
 });
+// Not a word for half an hour in a call: a sleepy face beside the name.
+const idleWord=()=>words('Absent : n’a rien dit depuis 30 minutes','Away: has said nothing for 30 minutes','Abwesend: seit 30 Minuten nichts gesagt','Ausente: no ha hablado en 30 minutos','Assente: non parla da 30 minuti','Отошёл: молчит уже 30 минут');
+const idleFace=()=>{const e=el('span','😴','idle-face');e.title=idleWord();e.setAttribute('role','img');e.setAttribute('aria-label',idleWord());return e};
+const heldWord=()=>words('Micro coupé par la modération','Microphone cut by the staff','Mikrofon von der Moderation stummgeschaltet','Micrófono silenciado por la moderación','Microfono disattivato dalla moderazione','Микрофон отключён модерацией');
 function voiceCard(id){
  const people=state.voice.filter(v=>v.room===id),cap=state.caps[id];
  const b=button('',()=>{drawer();location.hash=id},'vcard'),top=el('span'),seats=el('span','','seats');
  const own=myClub(place);setArt(b,id,picUrl((own?clubPics(own):homePics()).seats[id]||pictureOf(id)));
  const look=clubRoom(id),name=el('b',(look?.emoji?look.emoji+' ':'')+label(id));if(look?.color)name.style.color=readable(look.color);
  top.append(name,el('small',cap===99?people.length+' · ∞':people.length+' / '+cap));
- for(const v of people){const a=el('span','','seat'),mic=el('span','','seat-mic');a.dataset.seat=v.id;a.title=v.name;a.classList.toggle('off',!!v.muted);mic.append(icon(v.muted?'off':'mic'));a.append(avatar(v.name,false),mic);seats.append(a)}
+ for(const v of people){const a=el('span','','seat'),mic=el('span','','seat-mic');a.dataset.seat=v.id;a.title=v.name;a.classList.toggle('off',!!v.muted);mic.append(icon(v.muted?'off':'mic'));a.append(avatar(v.name,false),mic);if(v.idle){a.append(idleFace());a.title=v.name+' · '+idleWord()}if(v.held){a.classList.add('held');a.title=v.name+' · '+heldWord()}seats.append(a)}
  for(let i=people.length;i<(cap===99?Math.min(16,people.length+1):cap);i++)seats.append(el('i'));
  const gear=roomGear(id);if(gear)top.append(gear);b.append(top,seats);b.setAttribute('aria-label',label(id)+' '+people.length+(cap===99?'':' / '+cap));
  b.classList.toggle('active',id===room);b.classList.toggle('joined',id===joined);if(arranges())b.title=w('orderHint');
@@ -886,7 +890,7 @@ function rooms(){
  const old=new Map([...nav.querySelectorAll('details')].map(d=>[d.dataset.group,d.open]));
  nav.replaceChildren();drawBand();drawTabs();
  nav.dataset.fixed=filter?'1':'';document.body.classList.toggle('arranges',arranges());
- if(place)clubRail(nav,filter,old);
+ if(place&&myClub(place))clubRail(nav,filter,old);
  else{
    const drawn=homePics().zones;
    if(runsHome()&&!filter){const b=button('',()=>homeCentre(),'centre-open');b.append(icon('gear'),el('span',w('manage')));nav.append(b)}
@@ -2599,7 +2603,7 @@ function flagThread(b){
 function presence(data){
  Object.assign(state,data);drawSelf();
  directory();
- rooms();if(state.caps[room])voiceList();
+ rooms();if(state.caps[room])voiceList();heldNow();
  syncPeers().catch(()=>notify('Connexion audio impossible.'));drawScreens()
 }
 function paintReactions(row,m,channel){
@@ -3133,6 +3137,7 @@ function monitor(id,media){
  meter.fftSize=2048;source.connect(meter);
  sensors.set(id,{source,meter,buffer:new Float32Array(meter.fftSize),until:0,media})
 }
+let lastTalk=0,idleTold=false;
 function showLevels(){
  const now=performance.now();
  showScreenSound(now);measureShare(now);
@@ -3153,6 +3158,8 @@ function showLevels(){
    });
    document.querySelectorAll('[data-seat]').forEach(seat=>{if(seat.dataset.seat===id)seat.classList.toggle('speaking',speaking)});
    if(id===peer){
+     if(speaking)lastTalk=Date.now();
+     const still=Date.now()-lastTalk>1800000;if(still!==idleTold){idleTold=still;api('idle',{peer,on:still}).catch(()=>{idleTold=!still})}
      $('mic').classList.toggle('speaking',speaking);tellTalk(speaking);
      $('mic').title=t(speaking?'Parle':'Micro')
    }
@@ -3160,7 +3167,7 @@ function showLevels(){
 }
 function voiceMember(v){
  const row=person(v.name,v.muted?' · 🔇':'');
- row.dataset.speaker=v.id;
+ row.dataset.speaker=v.id;if(v.idle)row.append(idleFace());if(v.held){const h=el('small',heldWord(),'held-word');row.append(h)}
  row.append(el('small','','speech-label'));return row
 }
 let display=null,sharingRequest=0;
@@ -3690,7 +3697,16 @@ async function leave(send=true){
  controls();
  if(send&&had)await api('leave',{peer}).catch(()=>{})
 }
-let cutCall=null;
+let cutCall=null,heldTold=false;
+const outWord=()=>words('La modération t’a sorti de ce vocal. Attends une minute avant de revenir.','The staff put you out of this voice room. Wait a minute before coming back.','Die Moderation hat dich aus diesem Sprachkanal entfernt. Warte eine Minute, bevor du zurückkommst.','La moderación te ha sacado de esta sala de voz. Espera un minuto antes de volver.','La moderazione ti ha fatto uscire da questa stanza vocale. Aspetta un minuto prima di rientrare.','Модерация вывела тебя из этого канала. Подожди минуту, прежде чем вернуться.');
+// Cut by the staff, or given back: this page stops its own microphone, and nobody plays the sound of somebody who is cut.
+function heldNow(){
+ for(const [id,p] of peers){const quiet=!!state.voice.find(v=>v.id===id)?.quiet;for(const x of p.audio.srcObject?.getAudioTracks()||[])if(x.enabled===quiet)x.enabled=!quiet}
+ if(!joined||joining)return;const me=state.voice.find(v=>v.id===peer);if(!me)return;const held=!!me.held;if(held===heldTold)return;heldTold=held;
+ if(held){for(const x of stream?.getAudioTracks()||[])x.enabled=false;notify(heldWord())}
+ else notify(words('Tu peux de nouveau parler : clique sur Micro.','You can speak again: click Microphone.','Du kannst wieder sprechen: Klicke auf Mikrofon.','Puedes volver a hablar: haz clic en Micrófono.','Puoi parlare di nuovo: clicca su Microfono.','Ты снова можешь говорить: нажми «Микрофон».'));
+ controls()
+}
 // The call this device was in, written while it lasts: after a crash, VIceLink offers to go back (30 minutes, if the room still exists).
 const keepCall=()=>{if(joined)try{localStorage.setItem('vl-call',JSON.stringify({room:joined,uid:state.user.id,at:Date.now()}))}catch{}};
 setInterval(keepCall,20000);
@@ -3715,12 +3731,13 @@ async function join(target,again=false){
   try{audioMeter=new AudioContext('mozInnerScreenX' in window?{}:{sampleRate:48000});audioMeter.resume().catch(()=>{})}catch{}
   let wrong;try{wrong=await prepareMic(true)}
   catch(e){await leave(false);return notify(micWhy(e))}
-  const result=await api('join',{peer,room:target});
+  const result=await api('join',{peer,room:target}).catch(e=>{throw e.status===423?Error(outWord()):e});
   if(!stream||!peer)return;
   if(audioMeter.setSinkId&&prefs.output)await audioMeter.setSinkId(prefs.output).catch(()=>{});
   if(audioMeter.state==='suspended')audioMeter.resume().catch(()=>{});
-  ice=result.ice;joined=target;
-  if(!mayIn('speak',target)){for(const x of stream.getAudioTracks())x.enabled=false;for(const x of rawMic?.getAudioTracks()||[])x.enabled=false;notify(words('Ici, tu peux écouter mais pas parler.','Here you can listen but not speak.','Hier kannst du zuhören, aber nicht sprechen.','Aquí puedes escuchar pero no hablar.','Qui puoi ascoltare ma non parlare.','Здесь можно слушать, но не говорить.'))}
+  ice=result.ice;joined=target;lastTalk=Date.now();idleTold=false;heldTold=!!(result.voice||[]).find(v=>v.id===peer)?.held;
+  if(heldTold){for(const x of stream.getAudioTracks())x.enabled=false;notify(heldWord())}
+  else if(!mayIn('speak',target)){for(const x of stream.getAudioTracks())x.enabled=false;for(const x of rawMic?.getAudioTracks()||[])x.enabled=false;notify(words('Ici, tu peux écouter mais pas parler.','Here you can listen but not speak.','Hier kannst du zuhören, aber nicht sprechen.','Aquí puedes escuchar pero no hablar.','Qui puoi ascoltare ma non parlare.','Здесь можно слушать, но не говорить.'))}
   roomPeers=new Set((result.voice||state.voice).filter(v=>v.room===joined&&v.id!==peer).map(v=>v.id));
   keepCall();joinChime();monitor(peer,cleanMic.stream);tick=setInterval(showLevels,65);joining=false;controls();
   if(wrong){notify(micWhy(wrong)+micHear());api('mute',{peer,muted:true}).catch(()=>{})}
@@ -3734,7 +3751,7 @@ async function lateMic(){
  if(call!==joined||!gate||rawMic)return mic.getTracks().forEach(x=>x.stop());
  rawMic=mic;await wireMic();stream.getAudioTracks()[0].enabled=true;muteChime(true);controls();api('mute',{peer,muted:false}).catch(()=>{})
 }
-$('mic').onclick=()=>{if(joined&&!mayIn('speak',joined))return notify(words('Ici, tu peux écouter mais pas parler.','Here you can listen but not speak.','Hier kannst du zuhören, aber nicht sprechen.','Aquí puedes escuchar pero no hablar.','Qui puoi ascoltare ma non parlare.','Здесь можно слушать, но не говорить.'));if(!stream)return;if(!rawMic)return lateMic();const track=stream.getAudioTracks()[0];track.enabled=!track.enabled;rawMic.getAudioTracks()[0].enabled=track.enabled;muteChime(track.enabled);controls();api('mute',{peer,muted:!track.enabled})};
+$('mic').onclick=()=>{if(joined&&heldTold)return notify(heldWord());if(joined&&!mayIn('speak',joined))return notify(words('Ici, tu peux écouter mais pas parler.','Here you can listen but not speak.','Hier kannst du zuhören, aber nicht sprechen.','Aquí puedes escuchar pero no hablar.','Qui puoi ascoltare ma non parlare.','Здесь можно слушать, но не говорить.'));if(!stream)return;if(!rawMic)return lateMic();const track=stream.getAudioTracks()[0];track.enabled=!track.enabled;rawMic.getAudioTracks()[0].enabled=track.enabled;muteChime(track.enabled);controls();api('mute',{peer,muted:!track.enabled})};
 $('sound').onclick=()=>{
  const blocked=audioMeter?.state==='suspended'||[...peers.values()].some(p=>p.blocked);
  silent=blocked?false:!silent;
@@ -4499,6 +4516,23 @@ async function copyPicture(src){
  try{await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);notify(w('copied'))}catch{copy(new URL(src,location.href).href)}
 }
 const messageAddress=id=>location.origin+'/visocial#'+room+(topic?'/'+topic:'')+'/m'+id;
+const roleOfName=name=>(state.members||[]).find(x=>x.name===name)?.role;
+// The page only hides what would be refused; the site decides (visocial.mjs, overVoice).
+const looksAfter=(id,name)=>{const c=id&&myClub(id);return ordinary()&&(c?c.can.includes('moderate'):!id&&state.moderate&&(state.user.role==='admin'||!['admin','moderator'].includes(roleOfName(name))))};
+function staffRows(name,call){
+ const sure=(text,run)=>()=>{if(confirm(text+' · '+name+' ?'))return run()},voice=op=>api('voiceStaff',{to:call.id,op}),id=place&&!exploring?place:0,rows=[],away=[];
+ if(call&&!callWith(call.room)&&looksAfter(clubIn(call.room),name)){
+   rows.push(call.held?['mic',words('Rendre le micro','Give the microphone back','Mikrofon zurückgeben','Devolver el micrófono','Ridai il microfono','Вернуть микрофон'),()=>voice('unmute')]
+     :['off',words('Couper le micro','Cut the microphone','Mikrofon stummschalten','Silenciar el micrófono','Disattiva il microfono','Отключить микрофон'),()=>voice('mute')],
+     ['leave',words('Sortir du vocal','Put out of the voice room','Aus dem Sprachkanal entfernen','Sacar de la sala de voz','Fai uscire dalla stanza vocale','Вывести из канала'),()=>voice('out'),'danger'])
+ }
+ if(!exploring&&looksAfter(id,name)){
+   const act=op=>async()=>{const {id:uid}=await api('profile?name='+encodeURIComponent(name));if(id){await api('club',{op,id,uid});clubData.delete(id);loadClub(id)}else await api('moderate',{id:uid,op})};
+   away.push(['kick',id?words('Exclure de la communauté','Remove from the community','Aus der Community entfernen','Expulsar de la comunidad','Espelli dalla community','Исключить из сообщества'):words('Déconnecter du site','Sign out of the site','Von der Website abmelden','Desconectar del sitio','Disconnetti dal sito','Отключить от сайта'),0,'danger'],['ban',words('Bannir','Ban','Bannen','Banear','Banna','Забанить'),0,'danger']);
+   away[0][2]=sure(away[0][1],act('kick'));away[1][2]=sure(away[1][1],act('ban'))
+ }
+ return [rows,away]
+}
 function menuFor(target){
  const field=target.closest('textarea,input:not([type=checkbox],[type=radio],[type=color],[type=range],[type=file]),[contenteditable=true]'),picked=String(getSelection()).trim(),groups=[];
  if(field){
@@ -4516,6 +4550,9 @@ function menuFor(target){
    const me=name===state.user.name,own=async fn=>fn(await api('profile?name='+encodeURIComponent(name)));
    groups.push([['people',mWords('profile'),()=>profile(name)],!me&&['chatOn',mWords('dm'),()=>own(d=>openDM(d.id,d.name))],!$('compose').hidden&&!$('modal').open&&['at',mWords('mention'),()=>{input.focus();wrap('@'+name+' ')}],['id',mWords('userId'),()=>own(d=>copy('vi:'+publicAccount(d.id)))]]);
  }
+ // Somebody in a voice room, wherever they were clicked: what the staff may do there.
+ const spot=target.closest('[data-seat],[data-speaker]'),calling=spot?state?.voice.find(v=>v.id===(spot.dataset.seat||spot.dataset.speaker)):name&&state?.voice.find(v=>v.name===name),who=name||calling?.name;
+ if(who&&state?.user&&who!==state.user.name)groups.push(...staffRows(who,calling));
  if(m&&!name){
    const text=m.body.replace(/\[(?:gif|s|e):[^\]]*\]/g,'').trim(),act=title=>[...post.querySelectorAll('button')].find(b=>b.title===t(title)),edit=act('Modifier'),drop=act('Supprimer'),smile=[...post.querySelectorAll('.reactions button')].at(-1);
    const may=!$('compose').hidden&&!input.disabled;
@@ -6225,6 +6262,7 @@ async function init(){
    $('dmThread')?.heading?.()
  });
  live.addEventListener('silenced',()=>{leave(false);notify(tr('Vocal coupé par la modération','Voice muted by staff'))});
+ live.addEventListener('voiceOut',()=>{cutCall=null;try{localStorage.removeItem('vl-call')}catch{}leave(false);notify(outWord())});
  live.addEventListener('ring',e=>ringStart(JSON.parse(e.data)));
  live.addEventListener('refused',e=>{const {room:id,by}=JSON.parse(e.data);if(by===state.user.id){if(ringing?.id===id)ringEnd();return}if(joined===id){notify((nameOf(by)||'')+callw('said'));leave()}});
  live.addEventListener('linked',()=>document.querySelector('[data-linked]')?.again());

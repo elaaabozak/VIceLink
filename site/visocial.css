@@ -43,7 +43,7 @@ header{flex:none;display:flex;align-items:center;gap:26px;width:max(94%,calc(100
 .launcher #site-nav{display:none}
 .launcher #app-link,#app-link[hidden]{display:none}
 
-main{width:max(94%,calc(100% - 56px));margin:0 auto 18px;display:grid;grid-template-columns:clamp(232px,17vw,310px) minmax(0,1fr) clamp(300px,24vw,392px);flex:1;min-height:0;gap:18px}
+main{width:max(94%,calc(100% - 56px));margin:0 auto 18px;display:grid;grid-template-columns:clamp(232px,17vw,310px) minmax(0,1fr) clamp(320px,25vw,480px);flex:1;min-height:0;gap:18px}
 aside,#chat{min-height:0;min-width:0;display:flex;flex-direction:column}
 #rail{padding:16px}
 .railTitle{justify-content:space-between;font-size:18px;padding:0 2px 12px}
@@ -1570,3 +1570,11 @@ button.game-card:hover{background:#ffffff1c}
 .watch-bar i{display:flex}#watching.sound .watch-face{aspect-ratio:auto}
 .spotify-card{aspect-ratio:auto;min-height:0;width:min(100%,360px);border-radius:0}.post .spotify-card button{display:flex;align-items:center;gap:12px;height:auto;padding:12px 14px;text-align:left;background:#14281c;color:#fff}.spotify-card button:hover{background:#1b3a27!important}
 .spotify-card svg{width:26px;height:26px;color:#1ed760;flex:none}.spotify-card button span,.spotify-card button:hover span{position:static;transform:none;padding:0;background:none;color:inherit;font-size:15px;flex:1;display:grid;gap:2px;border-radius:0}.spotify-card small{margin:0;color:#b9d8c4;font-size:13px}.spotify-card em{font-style:normal;color:#1ed760;font-size:18px}
+
+/* Members: the name keeps one line, whatever is played beside it (01/01/2027). */
+.people .person{min-width:0}.people .person-name{min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal}
+.people .person-name .mood{overflow:hidden;text-overflow:ellipsis}.people .person-name{flex-shrink:.02}.people .name-bits{flex:0 1 auto;min-width:44px;max-width:52%;overflow:hidden}.people .play-tag{min-width:0;overflow:hidden}.people .play-tag>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* In a call: half an hour without a word, and cut by the staff. */
+.idle-face{flex:none;font-size:18px;line-height:1;animation:idleface 4s ease-in-out infinite}.seat .idle-face{position:absolute;left:-6px;top:-7px;font-size:16px;filter:drop-shadow(0 1px 3px #000)}
+@keyframes idleface{50%{transform:translateY(-2px) rotate(-6deg)}}@media(prefers-reduced-motion:reduce){.idle-face{animation:none}}
+.seat.held::after{content:"";position:absolute;inset:-2px;border:2px solid #ff5c7a;border-radius:50%;pointer-events:none}.held-word{color:#ff9db0;font-size:12.5px}

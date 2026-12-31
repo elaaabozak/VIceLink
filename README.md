@@ -8,7 +8,7 @@ A free social app for players: talk, share your screen and find people to play w
 
 **[VIceLink-Setup.exe](https://github.com/elaaabozak/VIceLink/releases/latest)** for Windows 10 and 11, 64-bit. It installs for your Windows account only and updates itself.
 
-The setup is not signed: Windows may ask you to confirm. SHA-256 of version 1.5.4: `13e4edc341cca11eae29e82383910946a6f7d45990223502febcef0cd37e8ed9`
+The setup is not signed: Windows may ask you to confirm. SHA-256 of version 1.5.5: `8c2b1e0defc189455290c14e87f2b6952a0f28889fd9f95bfc3196317fdb0a1e`
 
 ## What it does
 

@@ -1848,6 +1848,15 @@ function peopleHere(){
 }
 // Busy: chosen by the person, who wants no notification. Away: none of their pages was in front for 15 minutes (visocial.js says it),
 // and they neither play nor talk.
+// Cut or put out of a voice room by those who look after it (01/01/2027, the user). In memory only: a restart forgets. By room and
+// account, until when: who comes back in is still cut, and cannot come back at once after being put out.
+const hushed=new Map(),putOut=new Map();
+const stillIn=(map,room,uid)=>{const key=room+':'+uid,until=map.get(key);if(until===undefined)return false;if(until>Date.now())return true;map.delete(key);return false};
+const maySpeak=(user,room)=>roomMay(user,room,'speak')&&!stillIn(hushed,room,user.id);
+const overVoice=(user,p)=>{
+  const r=roomFor(p.room);if(!r||r.call||p.user.id===user.id)return false;
+  return r.club?clubCan(user,r.club,'moderate')&&clubAbove(user,clubOf(r.club),p.user.id):staff(user)&&(user.role==='admin'||!staff(p.user))
+};
 function moodOf(uid){
   if(lookOf(uid).busy)return 'busy';
   if(playOf(uid)||[...peers.values()].some(p=>p.user.id===uid))return '';
@@ -1857,7 +1866,7 @@ function moodOf(uid){
 function roster(user){
   const list=new Map(),plays={},moods={};
   for(const [id,u] of peopleHere()){list.set(id,u.name);const mode=playOf(id),mood=moodOf(id);if(mode)plays[u.name]=mode;if(mood)moods[u.name]=mood}
-  return {playing:plays,moods,online:[...list.values()],voice:[...peers.values()].filter(p=>sees(user,p.room)).map(({room,id,user,muted,sharing,music})=>({room,id,name:user.name,muted,sharing,...(music?{music:true}:{}),...(roomMay(user,room,'speak')?{}:{quiet:true})}))};
+  return {playing:plays,moods,online:[...list.values()],voice:[...peers.values()].filter(p=>sees(user,p.room)).map(({room,id,user,muted,sharing,music,idle})=>({room,id,name:user.name,muted,sharing,...(music?{music:true}:{}),...(idle?{idle:true}:{}),...(maySpeak(user,room)?{}:{quiet:true,...(stillIn(hushed,room,user.id)?{held:true}:{})})}))};
 }
 // Who is here goes out as differences ("now"), at most once per second when there are many people. The whole list for
 // everybody at each arrival would be 60 MB with 2000 people.
@@ -2609,6 +2618,18 @@ export async function visocial(req,res,path){
       note(user,op==='ban'?'Membre banni':op==='barAll'?'Membre banni, avec son appareil et son adresse':op==='kick'?'Membre expulsé':(body.muted?'Coupé : ':'Rétabli : ')+(op==='chat'?'écrit':'vocal'),targetName);
       return send({});
     }
+    // In a voice room: cut the microphone of somebody, give it back, put them out (for a minute at least).
+    if(!get&&action==='voiceStaff'){
+      check(!viewer(user),403);limit('voiceStaff'+user.id,40);
+      const p=typeof body.to==='string'&&peers.get(body.to),{op}=body;check(['mute','unmute','out'].includes(op));check(p,404);check(overVoice(user,p),403);
+      const key=p.room+':'+p.user.id,room=p.room;
+      for(const map of [hushed,putOut])for(const [k,until] of map)if(until<Date.now())map.delete(k);
+      if(op==='mute'){hushed.set(key,Date.now()+43200000);p.muted=true}
+      else if(op==='unmute')hushed.delete(key);
+      else{putOut.set(key,Date.now()+60000);peers.delete(p.id);emit(p,'voiceOut',{});lobbyOut(p.user.id,clubIdOf(room))}
+      if(!roomFor(room).club)note(user,{mute:'Micro coupé en vocal',unmute:'Micro rendu en vocal',out:'Exclu d’un vocal'}[op],p.user.name+' · '+roomFor(room).name);
+      presence();return send({});
+    }
     if(action==='admin'){
       check(user.role==='admin',403);
       if(!get&&body.op==='serverPlan'){
@@ -2773,10 +2794,10 @@ export async function visocial(req,res,path){
     if(action==='join'){
       check(!sql('SELECT voice FROM restrictions WHERE uid=?').get(user.id)?.voice,403);
       limit('join'+user.id,20);
-      check(writable(user,room)&&roomFor(room).cap,403);
+      check(writable(user,room)&&roomFor(room).cap,403);check(!stillIn(putOut,room,user.id),423);
       check(![...peers.values()].some(p=>p.user.id===user.id&&p!==self),409);
       check([...peers.values()].filter(p=>p.room===room&&p!==self).length<roomFor(room).cap,409);
-      self.room=room;self.muted=!roomMay(user,room,'speak');self.sharing=false;peers.set(self.id,self);presence();
+      self.room=room;self.muted=!maySpeak(user,room);self.sharing=false;self.idle=false;peers.set(self.id,self);presence();
       // The first of the two rings the other one, on every page they have open.
       const two=roomFor(room).call,other=two?.find(n=>n!==user.id);
       if(two&&![...peers.values()].some(p=>p.room===room&&p!==self)){limit('ring'+user.id,8);for(const s of streams)if(s.user.id===other)emit(s,'ring',{from:user.id,name:user.name,room})}
@@ -2785,7 +2806,9 @@ export async function visocial(req,res,path){
     if(action==='leave'){const from=peers.get(self.id)?.room;peers.delete(self.id);if(from)lobbyOut(user.id,clubIdOf(from));presence();return send({})}
     check(peers.has(self.id),403);
     if(action==='share'){limit('share'+user.id,30);check(!body.sharing||roomMay(user,self.room,'share'),403);self.sharing=body.sharing===true;self.music=self.sharing&&body.music===true;presence();return send({})}
-    if(action==='mute'){limit('mute'+user.id,30);self.muted=!!body.muted||!roomMay(user,self.room,'speak');presence();return send({})}
+    if(action==='mute'){limit('mute'+user.id,30);self.muted=!!body.muted||!maySpeak(user,self.room);presence();return send({})}
+    // Nothing said for half an hour, by their own page: the others see it.
+    if(action==='idle'){limit('idle'+user.id,30);const on=body.on===true;if(!!self.idle!==on){self.idle=on;presence()}return send({})}
     check(action==='signal'&&typeof body.to==='string');
     const remote=peers.get(body.to);
     check(remote&&remote!==self&&self.room===remote.room,403);
