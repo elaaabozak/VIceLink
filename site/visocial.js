@@ -2287,13 +2287,14 @@ function gifPicker(use=sendGif){
 }
 // GIPHY and YouTube receive the visitor's address and may set cookies: nothing is asked from them before the visitor
 // agrees. The choice is kept in the browser and can be withdrawn on legal.html.
-const mediaAllowed=()=>{try{return localStorage.getItem('vi-media')==='1'}catch{return false}};
+const mediaAllowed=(key='vi-media')=>{try{return localStorage.getItem(key)==='1'}catch{return false}};
 const mediaText=()=>words('Afficher les GIF et vidéos (GIPHY, YouTube)','Show GIFs and videos (GIPHY, YouTube)','GIFs und Videos anzeigen (GIPHY, YouTube)','Mostrar GIF y vídeos (GIPHY, YouTube)','Mostra GIF e video (GIPHY, YouTube)','Показать GIF и видео (GIPHY, YouTube)');
-function allowMedia(then){
- if(mediaAllowed())return then();
+// Spotify has a consent of its own: the first one named two sites only.
+function allowMedia(then,key='vi-media',site=''){
+ if(mediaAllowed(key))return then();
  const more=link(words('En savoir plus','Learn more','Mehr erfahren','Más información','Scopri di più','Подробнее'),'/legal.html');more.target='_blank';
- show(mediaText(),el('p',words('Ces sites recevront ton adresse IP et peuvent déposer des cookies. Ton choix est gardé sur cet appareil. Tu peux changer d’avis dans « Mentions légales et confidentialité ».','These sites will receive your IP address and may set cookies. Your choice is kept on this device. You can change your mind in "Legal notice and privacy".','Diese Websites erhalten deine IP-Adresse und können Cookies setzen. Deine Wahl bleibt auf diesem Gerät. Du kannst sie unter „Impressum und Datenschutz“ ändern.','Estos sitios recibirán tu dirección IP y pueden instalar cookies. Tu elección se guarda en este dispositivo. Puedes cambiarla en «Aviso legal y privacidad».','Questi siti riceveranno il tuo indirizzo IP e possono installare cookie. La scelta resta su questo dispositivo. Puoi cambiarla in «Note legali e privacy».','Эти сайты получат твой IP-адрес и могут установить cookie. Выбор хранится на этом устройстве. Изменить его можно на странице «Правовая информация и конфиденциальность».')),
-  button(words('Accepter','Accept','Akzeptieren','Aceptar','Accetta','Принять'),()=>{try{localStorage.setItem('vi-media','1')}catch{}$('modal').close();then();for(const b of document.querySelectorAll('.gif-post'))lazyGif.observe(b);for(const i of document.querySelectorAll('.youtube-card img[data-src]'))i.src=i.dataset.src},'media-yes'),
+ show(site?words('Afficher le lecteur ','Show the player of ','Player anzeigen: ','Mostrar el reproductor de ','Mostra il lettore di ','Показать плеер ')+site:mediaText(),el('p',words('Ces sites recevront ton adresse IP et peuvent déposer des cookies. Ton choix est gardé sur cet appareil. Tu peux changer d’avis dans « Mentions légales et confidentialité ».','These sites will receive your IP address and may set cookies. Your choice is kept on this device. You can change your mind in "Legal notice and privacy".','Diese Websites erhalten deine IP-Adresse und können Cookies setzen. Deine Wahl bleibt auf diesem Gerät. Du kannst sie unter „Impressum und Datenschutz“ ändern.','Estos sitios recibirán tu dirección IP y pueden instalar cookies. Tu elección se guarda en este dispositivo. Puedes cambiarla en «Aviso legal y privacidad».','Questi siti riceveranno il tuo indirizzo IP e possono installare cookie. La scelta resta su questo dispositivo. Puoi cambiarla in «Note legali e privacy».','Эти сайты получат твой IP-адрес и могут установить cookie. Выбор хранится на этом устройстве. Изменить его можно на странице «Правовая информация и конфиденциальность».')),
+  button(words('Accepter','Accept','Akzeptieren','Aceptar','Accetta','Принять'),()=>{try{localStorage.setItem(key,'1')}catch{}$('modal').close();then();if(!site)for(const b of document.querySelectorAll('.gif-post'))lazyGif.observe(b);for(const i of document.querySelectorAll('.youtube-card img[data-src]'))i.src=i.dataset.src},'media-yes'),
   button(words('Refuser','Refuse','Ablehnen','Rechazar','Rifiuta','Отклонить'),()=>$('modal').close(),'media-no'),more)
 }
 const lazyGif=new IntersectionObserver(entries=>{
@@ -2361,12 +2362,13 @@ function messageText(parent,text){
 // It never moves in the page: a frame that is moved starts again.
 let watched='';
 const marksWatched=()=>{for(const c of document.querySelectorAll('.youtube-card'))c.classList.toggle('on',c.dataset.video===watched)};
-function watch(id,start){
+// "what": its key, the site's name, the address of the player, and the player's height where it is not a picture.
+function watch({key,name,src,tall}){
  let box=$('watching');
  if(!box){
-   box=el('section');box.id='watching';box.setAttribute('aria-label','YouTube');
+   box=el('section');box.id='watching';
    const bar=el('div','','watch-bar'),big=ico(words('Agrandir ou réduire','Larger or smaller','Größer oder kleiner','Ampliar o reducir','Ingrandisci o riduci','Больше или меньше'),'screen',()=>{box.classList.toggle('big');keep('vl-watch-big',box.classList.contains('big'));seatWatch()}),shut=button('×',()=>{box.remove();watched='';marksWatched();seatWatch()});shut.className='watch-shut';shut.title=t('Fermer');shut.setAttribute('aria-label',t('Fermer'));
-   bar.append(icon('film'),el('b','YouTube'),big,shut);box.append(bar,el('div','','watch-face'));box.classList.toggle('big',saved('vl-watch-big',false)===true);
+   bar.append(el('i'),el('b'),big,shut);box.append(bar,el('div','','watch-face'));box.classList.toggle('big',saved('vl-watch-big',false)===true);
    // Held by its bar, it goes where one wants.
    bar.onpointerdown=e=>{
      if(e.button||e.target.closest('button'))return;const r=box.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;bar.setPointerCapture(e.pointerId);box.classList.add('held');
@@ -2376,10 +2378,11 @@ function watch(id,start){
    bar.ondblclick=e=>{if(!e.target.closest('button')){box.moved=null;seatWatch()}};
    document.body.append(box)
  }
- const player=el('iframe');player.title='YouTube';player.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';
+ box.setAttribute('aria-label',name);box.querySelector('.watch-bar b').textContent=name;box.querySelector('.watch-bar i').replaceChildren(icon(tall?'music':'film'));
+ const face=box.querySelector('.watch-face');box.classList.toggle('sound',!!tall);face.style.height=tall?tall+'px':'';
+ const player=el('iframe');player.title=name;player.allow='autoplay; encrypted-media; picture-in-picture; fullscreen; clipboard-write';
  player.referrerPolicy='strict-origin-when-cross-origin';player.allowFullscreen=true;
- player.src='https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&playsinline=1&start='+start;
- box.querySelector('.watch-face').replaceChildren(player);watched=id+'-'+start;marksWatched();seatWatch()
+ player.src=src;face.replaceChildren(player);watched=key;marksWatched();seatWatch()
 }
 // Its place: under the menu, on the right; the column of the voice rooms makes room for it.
 function seatWatch(){
@@ -2412,11 +2415,20 @@ function youtubeCard(raw){
  const card=el('span','','youtube-card');
  card.dataset.video=id+'-'+start;
  card.classList.toggle('on',watched===card.dataset.video);
- const play=button('',()=>allowMedia(()=>watch(id,start)));
+ const play=button('',()=>allowMedia(()=>watch({key:card.dataset.video,name:'YouTube',src:'https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&playsinline=1&start='+start})));
  play.setAttribute('aria-label',title);play.title=title;
  const img=new Image();img.loading='lazy';img.alt='';img.referrerPolicy='no-referrer';
  img.dataset.src='https://i.ytimg.com/vi/'+id+'/hqdefault.jpg';if(mediaAllowed())img.src=img.dataset.src;
  play.append(img,el('span','▶'));card.append(play);return card
+}
+// A link of Spotify: a small card, whose player opens in the same window. Nothing is asked of Spotify before the click.
+const spotifyKinds={track:()=>words('Titre','Song','Titel','Canción','Brano','Трек'),album:()=>words('Album','Album','Album','Álbum','Album','Альбом'),playlist:()=>words('Playlist','Playlist','Playlist','Playlist','Playlist','Плейлист'),artist:()=>words('Artiste','Artist','Künstler','Artista','Artista','Исполнитель'),episode:()=>words('Épisode','Episode','Folge','Episodio','Episodio','Выпуск'),show:()=>words('Podcast','Podcast','Podcast','Podcast','Podcast','Подкаст')};
+function spotifyCard(raw){
+ const m=/^https:\/\/open\.spotify\.com\/(?:intl-[a-z]{2,5}\/)?(?:embed\/)?(track|album|playlist|artist|episode|show)\/([A-Za-z0-9]{22})(?=$|[/?#])/.exec(raw);if(!m)return null;
+ const [,kind,id]=m,card=el('span','','youtube-card spotify-card'),said=el('span'),title=words('Écouter ici','Listen here','Hier anhören','Escuchar aquí','Ascolta qui','Слушать здесь');
+ card.dataset.video='spotify-'+id;card.classList.toggle('on',watched===card.dataset.video);
+ const play=button('',()=>allowMedia(()=>watch({key:card.dataset.video,name:'Spotify',src:'https://open.spotify.com/embed/'+kind+'/'+id,tall:['track','episode'].includes(kind)?152:352}),'vi-spotify','Spotify'));
+ play.setAttribute('aria-label',title+' · Spotify');play.title=title+' · Spotify';said.append(el('b','Spotify · '+spotifyKinds[kind]()),el('small',title));play.append(icon('music'),said,el('em','▶'));card.append(play);return card
 }
 // An invite in a message: a card, as for somebody who comes in. A lobby that is over, or an invite no longer valid, says so (31/12/2026, the user).
 const invites=new Map();
@@ -2454,7 +2466,7 @@ function rich(parent,value,depth=0){
    messageText(parent,value.slice(start,m.index));start=m.index+m[0].length;
    if(/^https:/i.test(m[0])){
      const link=el('a',m[0]);link.href=m[0];link.target='_blank';link.rel='noopener noreferrer';parent.append(link);
-     const card=youtubeCard(m[0]);if(card)parent.append(card);
+     const card=youtubeCard(m[0])||spotifyCard(m[0]);if(card)parent.append(card);
      const code=inviteOf(m[0]);if(code)parent.append(inviteCard(code,link,/lobby|лобби/i.test(value)));
    }else if(/^<br/i.test(m[0]))parent.append(el('br'));
    else{
@@ -4458,7 +4470,7 @@ async function loadClub(id){
 }
 // --- Our own right click ------------------------------------------------------------------------------
 // What is under the mouse says what the menu offers. Shift + right click keeps the browser's own (spelling, for instance).
-Object.assign(paths,{mouse:'M12 3a6 6 0 0 1 6 6v6a6 6 0 0 1-12 0V9a6 6 0 0 1 6-6M12 7v4',online:'M20 12a8 8 0 1 1-16 0a8 8 0 1 1 16 0M8.500 12L11 14.500L15.500 10',busy:'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M7.500 12H16.500',cross:'M5 5L19 19M19 5L5 19',reply:'M9 5L3 11L9 17M3 11H14Q21 11 21 19',open:'M14 4H20V10M20 4L11 13M18 14V20H4V6H10',download:'M12 3V15M7 10L12 15L17 10M4 20H20',copy:'M8 8H20V21H8ZM16 8V3H4V16H8',grid:'M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z',id:'M3 5H21V19H3ZM7 9V15M11 9V15M11 9H13Q17 9 17 12T13 15H11',unpin:'M3 3L21 21M9 4H15L16 11L18 14H13M11 14H6L8 11L8.500 8M12 14V21'});
+Object.assign(paths,{music:'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0M20 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0',mouse:'M12 3a6 6 0 0 1 6 6v6a6 6 0 0 1-12 0V9a6 6 0 0 1 6-6M12 7v4',online:'M20 12a8 8 0 1 1-16 0a8 8 0 1 1 16 0M8.500 12L11 14.500L15.500 10',busy:'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M7.500 12H16.500',cross:'M5 5L19 19M19 5L5 19',reply:'M9 5L3 11L9 17M3 11H14Q21 11 21 19',open:'M14 4H20V10M20 4L11 13M18 14V20H4V6H10',download:'M12 3V15M7 10L12 15L17 10M4 20H20',copy:'M8 8H20V21H8ZM16 8V3H4V16H8',grid:'M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z',id:'M3 5H21V19H3ZM7 9V15M11 9V15M11 9H13Q17 9 17 12T13 15H11',unpin:'M3 3L21 21M9 4H15L16 11L18 14H13M11 14H6L8 11L8.500 8M12 14V21'});
 const mWords=k=>({copy:words('Copier','Copy','Kopieren','Copiar','Copia','Копировать'),cut:words('Couper','Cut','Ausschneiden','Cortar','Taglia','Вырезать'),paste:words('Coller','Paste','Einfügen','Pegar','Incolla','Вставить'),all:words('Tout sélectionner','Select all','Alles auswählen','Seleccionar todo','Seleziona tutto','Выделить всё'),
  copyText:words('Copier le texte','Copy the text','Text kopieren','Copiar el texto','Copia il testo','Копировать текст'),msgLink:words('Copier le lien du message','Copy the message link','Nachrichtenlink kopieren','Copiar el enlace del mensaje','Copia il link del messaggio','Копировать ссылку на сообщение'),
  msgId:words('Copier l’ID du message','Copy the message ID','Nachrichten-ID kopieren','Copiar el ID del mensaje','Copia l’ID del messaggio','Копировать ID сообщения'),pic:words('Copier l’image','Copy the picture','Bild kopieren','Copiar la imagen','Copia l’immagine','Копировать картинку'),picSave:words('Enregistrer l’image','Save the picture','Bild speichern','Guardar la imagen','Salva l’immagine','Сохранить картинку'),

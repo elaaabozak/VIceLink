@@ -43,7 +43,7 @@ createServer(async(req,res)=>{
     if(!/^[a-z0-9-]{1,40}\.(html|css|js|png|jpeg|svg|ico|woff2|wasm)$/.test(name))return res.writeHead(404).end();
     if(name.endsWith('.html')&&name!=='legal.html'&&closedFor(req)){res.writeHead(503,{'Content-Type':types.html,'Retry-After':'600'});return res.end('<!doctype html><title>Maintenance</title><h1>Back soon</h1>')}
     if(name==='visocial.html'){
-      res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: https://*.giphy.com https://i.ytimg.com; frame-src https://www.youtube-nocookie.com; connect-src 'self' https://api.giphy.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
+      res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: https://*.giphy.com https://i.ytimg.com; frame-src https://www.youtube-nocookie.com https://open.spotify.com; connect-src 'self' https://api.giphy.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
       res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('Permissions-Policy','microphone=(self), camera=()');
     }else if(name.endsWith('.html')){
       res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");res.setHeader('Referrer-Policy','no-referrer');
