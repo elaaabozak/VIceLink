@@ -215,13 +215,13 @@ static void Paint(HDC dc){
             GraphicsPath p,q;Round(p,kPath,14);Round(q,kPick,14);SolidBrush b(Color(176,44,27,64)),h(gHot==5?Color(78,255,255,255):Color(42,255,255,255));
             g.FillPath(&b,&p);g.FillPath(&h,&q);
             if(gPlace==REFUSED||gPlace==FULL){Pen k(Color(255,255,156,203),1.4f);g.DrawPath(&k,&p);}
-            Font small(plain,13,FontStyleRegular,UnitPixel),name(plain,15,FontStyleRegular,UnitPixel);StringFormat path;path.SetLineAlignment(StringAlignmentCenter);path.SetTrimming(StringTrimmingEllipsisPath);path.SetFormatFlags(StringFormatFlagsNoWrap);
+            Font smallFont(plain,13,FontStyleRegular,UnitPixel),name(plain,15,FontStyleRegular,UnitPixel);StringFormat path;path.SetLineAlignment(StringAlignmentCenter);path.SetTrimming(StringTrimmingEllipsisPath);path.SetFormatFlags(StringFormatFlagsNoWrap);
             RectF in(kPath.X+12,kPath.Y,kPath.Width-20,kPath.Height);g.DrawString(gDir.c_str(),-1,&name,in,&path,&white);
             g.DrawString(T(BROWSE),-1,&name,kPick,&mid,&white);
             std::wstring say=T(gPlace==REFUSED?BAD:gPlace==FULL?NOSPACE:SPACE);if(gPlace==RIGHTS)say=T(ADMIN);
             auto put=[&](const wchar_t* what,const std::wstring& v){size_t i=say.find(what);if(i!=std::wstring::npos)say.replace(i,2,v);};
             put(L"%1",std::to_wstring((Need()+(1u<<20)-1)>>20));put(L"%2",std::to_wstring(gFree>>30));
-            SolidBrush bad(Color(255,255,156,203));g.DrawString(say.c_str(),-1,&small,RectF(45,299,676,36),nullptr,gPlace==GOOD?&soft:&bad);
+            SolidBrush bad(Color(255,255,156,203));g.DrawString(say.c_str(),-1,&smallFont,RectF(45,299,676,36),nullptr,gPlace==GOOD?&soft:&bad);
         }
         const RectF at[3]={kDesk,kMenu,kAuto};const bool on[3]={gDesk,gMenu,gAuto};const int label[3]={DESK,MENU,AUTO},code[3]={3,6,4};
         for(int i=0;i<3;i++){
@@ -234,7 +234,7 @@ static void Paint(HDC dc){
     }
     if(gStep>=0&&!gDone&&!gFail){
         RectF bar(44,404,672,12);GraphicsPath p;Round(p,bar,12);SolidBrush b(Color(176,44,27,64));g.FillPath(&b,&p);
-        float w=std::max(12.f,bar.Width*gStep/kSteps);GraphicsPath q;Round(q,RectF(bar.X,bar.Y,w,12),12);
+        float w=(std::max)(12.f,bar.Width*gStep/kSteps);GraphicsPath q;Round(q,RectF(bar.X,bar.Y,w,12),12);
         SolidBrush f(Color(255,255,156,203));g.FillPath(&f,&q);
     }else{
         bool off=Options()&&(gPlace==REFUSED||gPlace==FULL);

@@ -93,13 +93,13 @@ function localize(){
  document.querySelectorAll('[data-n]').forEach(n=>n.textContent=nav[n.dataset.n]);
  document.querySelectorAll('[data-t]').forEach(n=>n.textContent=t(n.dataset.t));
  $('filter').placeholder=t('Rechercher');
- $('manage').title=t('Mes serveurs');
+
  $('menu').title=t('Salons');$('options').title=words('Options','Settings','Einstellungen','Opciones','Opzioni','Настройки');$('options').setAttribute('aria-label',$('options').title);$('options').replaceChildren(icon('gear'));
  $('compose').querySelector('[type=submit]').title=t('Envoyer');
 }
 
 function setLocale(code){
- locale=code;localStorage.setItem('vimp-language',code);
+ locale=code;localStorage.setItem('vimp-language',code);try{tellKeys()}catch{}
  localStorage.removeItem('visocial-lang');localize();buildTools();
  if(!state)return;
  paintAccount();
@@ -319,6 +319,7 @@ if(activation)history.replaceState(null,'','/visocial');
 // The site's own administration, in the look of the settings: a menu on the left, one page at a time.
 const adminTabs=()=>[['home','home',words('Vue d’ensemble','Overview','Übersicht','Resumen','Panoramica','Обзор')],['rooms','hash',t('Salons')],['roles','crown',t('Rôles')],['users','people',t('Membres')],['servers','server',t('Serveurs')],['clubs','compass',w('explore')]];
 async function adminPanel(tab='home',query='',edit){
+ if(!adminMode())return;
  const data=await api('admin?q='+encodeURIComponent(query)),wrap=el('div','','options admin-panel'),nav=el('nav','','options-nav'),body=el('div','','options-body'),head=el('div','','admin-head'),list=el('div','','admin-list'),titles=adminTabs();
  if(!titles.some(x=>x[0]===tab))tab='home';
  for(const [id,shape,title] of titles){const b=button('',()=>id==='clubs'?($('modal').close(),wanted.all=true,location.hash='explore',exploreList()):adminPanel(id));b.append(icon(shape),el('span',title));b.setAttribute('aria-pressed',String(id===tab));nav.append(b)}
@@ -397,14 +398,32 @@ async function adminPanel(tab='home',query='',edit){
 }
 // The site's administrator has the site's panel. Whoever runs a community has the same button for that community, and nothing else:
 // the one on the page, or the only one they run, or a choice.
-const runsClubs=()=>(state?.clubs||[]).filter(c=>clubTabs(c).some(x=>x[0]!=='invites'));
-const adminButton=()=>{$('admin').hidden=state?.user?.role!=='admin'&&!runsClubs().length};
+
+let adminIdentity=null;
+const siteOwner=()=>state?.user?.role==='admin';
+const adminMode=()=>siteOwner()&&adminIdentity===state.user.name;
+const ordinary=()=>!siteOwner()||adminMode();
+const adminButton=()=>{
+ if(!siteOwner()||adminIdentity!==state.user.name)adminIdentity=null;
+ $('admin').hidden=!siteOwner();$('admin').setAttribute('aria-pressed',String(adminMode()))
+};
 $('admin').onclick=()=>{
- // In a community, its own settings first, for the site's administrator too: the site's panel is one button further.
- const mine=runsClubs(),there=mine.find(c=>c.id===place);if(state.user.role==='admin')return there?clubManage(there.id):adminPanel();
- const here=mine.find(c=>c.id===place)||(mine.length===1?mine[0]:null);if(here)return clubManage(here.id);
- const list=el('div','','my-clubs-grid');for(const c of mine){const row=el('div','','my-club'),go=button('',()=>clubManage(c.id)),name=el('span');name.append(el('b',c.name),el('small',plural(c.members)));go.append(clubIcon(c),name);row.append(go);list.append(row)}
- show(words('Quelle communauté ?','Which community?','Welche Community?','¿Qué comunidad?','Quale community?','Какое сообщество?'),list)
+ if(!siteOwner())return;
+ const menu=el('div','','account-page'),label=el('label','','toggle'),toggle=el('input');
+ toggle.type='checkbox';toggle.checked=adminMode();
+ label.append(toggle,el('span',words('Afficher l’application en mode admin','Show app in admin mode','Adminmodus anzeigen','Mostrar en modo admin','Modalità amministratore','Режим администратора')));
+ toggle.onchange=()=>{
+   adminIdentity=toggle.checked?state.user.name:null;wanted.all=false;adminButton();
+   $('modal').close();delete $('explore').dataset.drawn;route();if(adminMode())$('admin').click()
+ };
+ menu.append(label);
+ if(adminMode()){
+   const panel=button('Administration',()=>adminPanel(),'primary'),clubs=button('',()=>{
+     $('modal').close();wanted.all=true;delete $('explore').dataset.drawn;
+     if(location.hash==='#explore')explorePage();else location.hash='explore'
+   });clubs.textContent=w('manage')+' · '+w('explore');menu.append(panel,clubs)
+ }
+ show('Administration',menu)
 };
 function auth(signup=false,code,add=false){
  const title=signup?'Créer un compte':'Connexion';
@@ -457,7 +476,7 @@ async function hosts(){
   card.append(button('Supprimer',()=>op('delete'),'danger'));return card
  }),...(!list.length?[el('p',t('Aucun serveur enregistré'))]:[]),el('p',words('Tout est gratuit : jusqu’à 1024 joueurs par serveur et une clé par compte. Pour une autre clé, demande à l’équipe.','Everything is free: up to 1024 players per server and one key per account. For another key, ask the team.','Alles ist kostenlos: bis zu 1024 Spieler pro Server und ein Schlüssel pro Konto. Für einen weiteren frag das Team.','Todo es gratis: hasta 1024 jugadores por servidor y una clave por cuenta. Para otra clave, pide al equipo.','È tutto gratis: fino a 1024 giocatori per server e una chiave per account. Per un’altra chiave, chiedi al team.','Всё бесплатно: до 1024 игроков на сервер и один ключ на аккаунт. Нужен ещё ключ — напиши команде.')));
 }
-$('manage').onclick=hosts;
+
 const guideTitle=()=>(hostGuide[locale]||hostGuide.en).title;
 // The steps already finished come from the account: profile saved, key issued, server seen by the site.
 async function hostGuidePanel(){
@@ -483,8 +502,8 @@ async function accountMenu(){
    b.append(icon(shape),el('span',text));b.setAttribute('aria-pressed',String(on()));status.append(b)
  }
  const list=el('nav','','me-list'),row=(shape,text,go,cls='')=>{const b=typeof go==='string'?el('a','','me-row '+cls):button('',go,'me-row '+cls);if(typeof go==='string'){b.href=go;b.target='_blank';b.rel='noopener'}b.append(icon(shape),el('span',text));return b},part=(...rows)=>{const box=el('div','','me-part');box.append(...rows);list.append(box)};
- part(row('people',words('Mon profil','My profile','Mein Profil','Mi perfil','Il mio profilo','Мой профиль'),()=>settingsPanel('profile')),row('crown',badgeTitle(),()=>settingsPanel('badges')),row('gear',words('Options','Settings','Einstellungen','Opciones','Opzioni','Настройки'),()=>settingsPanel('display')),row('rack',t('Mes serveurs'),hosts));
- if(state.panel.length||me.role==='admin')part(...(state.panel.length?[row('gauge',words('Panneau du site','Site panel','Website-Verwaltung','Panel del sitio','Pannello del sito','Панель сайта'),'/admin.html')]:[]),...(me.role==='admin'?[row('lock',t('Administration'),()=>adminPanel())]:[]));
+ part(row('people',words('Mon profil','My profile','Mein Profil','Mi perfil','Il mio profilo','Мой профиль'),()=>settingsPanel('profile')),row('crown',badgeTitle(),()=>settingsPanel('badges')),row('gear',words('Options','Settings','Einstellungen','Opciones','Opzioni','Настройки'),()=>settingsPanel('display')));
+ 
  part(row('plus',addAccountText(),addAccount),row('exit',t('Déconnexion'),async()=>{await leave();await forgetKeys();await api('logout',{});location.reload()},'danger'));
  show(words('Mon compte','My account','Mein Konto','Mi cuenta','Il mio account','Мой аккаунт'),el('i','','account-menu'),card,status,list)
 }
@@ -698,7 +717,7 @@ let seatsDrawn='';
 // moves them, and the server checks it again (action arrange). The order of the communities in the band is each person's own.
 let carrying=null,redraw=false;
 let pendingOrder=null,orderTimer=0;
-const arranges=()=>!!state.user&&!state.panel?.includes('view')&&(place?!!myClub(place)?.can.some(x=>x==='moderate'||x==='rooms'):!!state.arrange);
+const arranges=()=>ordinary()&&!!state.user&&!state.panel?.includes('view')&&(place?!!myClub(place)?.can.some(x=>x==='moderate'||x==='rooms'):!!state.arrange);
 const myOrder=()=>pendingOrder||state.user?.order||{band:[]};
 // `now` is the usual order, `mine` the kept one. What is not in the kept one stands behind the one it usually follows.
 function arrange(now,mine){
@@ -1083,16 +1102,21 @@ const isOnline=name=>state.online.includes(name);
 // Ours come from the engine; the others from the application, by the list of the site (games.mjs).
 let gameKinds=null,kindsAsked=null;
 const askKinds=()=>kindsAsked??=api('games').then(l=>{gameKinds=new Map(l.map(g=>[g[1],g[2]]))}).catch(()=>{});
-const gameName=mode=>mode==='solo'?'VI - Single Player':mode==='vimp'?'VIceLink':mode||'';
+const gameName=mode=>mode==='solo'?'VI - Single Player':mode==='vimp'?'VI - Multiplayer':mode||'';
 // The icon of the game itself, when it is known; a drawing of ours until then.
 const noIcon=new Map();
 function gameArt(mode){
- if(mode==='solo'||mode==='vimp'){const i=new Image();i.src=mode==='solo'?'/vl-game-solo.png':'/vl-game-vimp.png';i.alt='';i.className='game-art';return i}
+ if(mode==='solo'||mode==='vimp'){
+   const mark=el('span','','game-art vi-activity '+mode),pic=new Image();
+   pic.src=mode==='vimp'?'/vl-multi-mark.jpeg':'/vl-vi-mark.jpeg';pic.alt='';mark.append(pic);
+
+   return mark
+ }
  const box=el('span','','game-art'),draw=()=>{if(!box.querySelector('img'))box.replaceChildren(icon(gameKinds?.get(mode)||'pad'))};draw();if(!gameKinds)askKinds().then(draw);
  if(!(noIcon.get(mode)>Date.now())){const i=new Image();i.alt='';i.onload=()=>{box.replaceChildren(i);box.classList.add('real')};i.onerror=()=>noIcon.set(mode,Date.now()+60000);i.src=mediaBase+'game-icon?name='+encodeURIComponent(mode)}
  return box
 }
-const playWord=mode=>mode==='vimp'?words('Joue à VIceLink','Playing VIceLink','Spielt VIceLink','Juega a VIceLink','Gioca a VIceLink','Играет в VIceLink'):mode==='solo'?words('Joue en mode Histoire','Playing Story Mode','Spielt den Story-Modus','Juega al modo Historia','Gioca alla modalità Storia','Играет в режиме истории'):mode&&gameName(mode)?words('Joue à','Playing','Spielt','Juega a','Gioca a','Играет в')+' '+gameName(mode):'';
+const playWord=mode=>mode==='solo'?words('Joue en mode Histoire','Playing Story Mode','Spielt den Story-Modus','Juega al modo Historia','Gioca alla modalità Storia','Играет в режиме истории'):mode&&gameName(mode)?words('Joue à','Playing','Spielt','Juega a','Gioca a','Играет в')+' '+gameName(mode):'';
 const hereOf=name=>isOnline(name)?state.moods?.[name]||'on':'',hereWord=here=>({on:words('En ligne','Online','Online','En línea','Online','В сети'),away:words('Absent','Away','Abwesend','Ausente','Assente','Нет на месте'),busy:words('Occupé','Busy','Beschäftigt','Ocupado','Occupato','Занят')})[here]||words('Hors ligne','Offline','Offline','Sin conexión','Offline','Не в сети');
 const playsNow=name=>playWord(state.playing?.[name]);
 function playTag(name,mode=state.playing?.[name]){const tag=el('small','','play-tag');tag.dataset.mode=mode;tag.title=playWord(mode);tag.append(gameArt(mode),el('span',gameName(mode)));return tag}
@@ -1559,9 +1583,9 @@ function badgeGrid(list,own,story=[]){
    if(own){
      text.append(el('small',words(...about)));
      if(!a.done){
-       const hours=a.need>=60&&['started','veteran','legend','solo1','solo10','solo50'].includes(a.id),unit=n=>hours?(n/60).toLocaleString(locale,{maximumFractionDigits:1}):n;
+       const hours=a.need>=60&&['started','veteran','legend','solo1','solo10','solo50'].includes(a.id),unit=n=>hours?(n/60).toLocaleString(locale,{maximumFractionDigits:1}):n.toLocaleString(locale);
        const bar=el('progress');bar.max=a.need;bar.value=a.have;bar.setAttribute('aria-label',words(...name));
-       text.append(bar,el('small',unit(a.have)+' / '+unit(a.need)+(hours?' h':'')))
+       text.append(bar,el('small',unit(a.have)+' / '+unit(a.need)+(hours?' h':a.id.startsWith('rank')?' points':'')))
      }
    }
    item.append(badgePicture(a.id),text);grid.append(item)
@@ -1577,9 +1601,14 @@ function badgeGrid(list,own,story=[]){
    }else if(own)text.append(el('small',about));
    item.append(badgePicture(a.name),text);grid.append(item)
  }
- for(const key of ['engine','solo','vimp','link']){
-   const {grid,n,of}=parts[key];if(!grid.firstChild)continue;
-   const head=el('div','','badge-part');head.append(el('b',badgeParts[key]()),el('small',n+' / '+of));all.append(head,grid)
+ // By game, under its jacket (31/12/2026, the user): the game's own, the engine's and those of multiplayer. Then VIceLink's.
+ for(const [key,keys] of [['gta6',['solo','engine','vimp']],['link',['link']]]){
+   const there=keys.filter(k=>parts[k].grid.firstChild);if(!there.length)continue;
+   const sum=k=>keys.reduce((n,p)=>n+parts[p][k],0),box=el('section','','badge-game'),head=el('header'),said=el('div'),bar=el('progress');
+   bar.max=sum('of');bar.value=sum('n');bar.setAttribute('aria-label',badgeTitle());
+   said.append(el('h4',key==='link'?'VIceLink':directoryGames.gta6),el('small',sum('n')+' / '+sum('of')+' '+badgeTitle().toLowerCase()),bar);head.append(key==='link'?ownMark():jacketOf(directoryGames.gta6),said);box.append(head);
+   for(const k of there){if(key!=='link'){const line=el('div','','badge-part');line.append(el('b',badgeParts[k]()),el('small',parts[k].n+' / '+parts[k].of));box.append(line)}box.append(parts[k].grid)}
+   all.append(box)
  }
  return all
 }
@@ -1597,12 +1626,14 @@ async function celebrate(won){
  const open=el('span','','won-open');open.append(text);if(sum){const n=el('span','','won-points');n.append(el('b','+'+sum),el('small','VP'));open.append(n)}
  if(!many)box.title=badges[ids[0]]?words(...badges[ids[0]][2]):storyAbout(ids[0]);
  box.append(medal,open);document.body.append(box);if(box.showPopover){box.popover='manual';box.showPopover()}
+ // Another program is in front (a game): the app shows it over it. VI-Engine shows those of the game itself.
+ if(desktopApp&&(document.hidden||!document.hasFocus()))desktopApp.postMessage(['TOAST','won',text.firstChild.textContent,ids.map(nameOf).join(', ').slice(0,150)+(sum?' · +'+sum+' VP':'')].join('\t'));
  const rest=ms=>new Promise(done=>setTimeout(done,ms)),wide=open.scrollWidth;
  await rest(420);open.style.width=wide+'px';box.classList.add('open');await rest(5300);open.style.width='0px';box.classList.remove('open');await rest(380);box.classList.add('gone');await rest(280);
  box.remove();wonShown=false;celebrate()
 }
 // Those gained elsewhere (the game, the benchmark, friends, reactions): asked now and then while the page is looked at.
-const askWon=()=>{if(state?.user&&!document.hidden)api('won',{}).then(r=>celebrate(r.won)).catch(()=>{})};
+const askWon=()=>{if(state?.user&&(!document.hidden||desktopApp))api('won',{}).then(r=>celebrate(r.won)).catch(()=>{})};
 setTimeout(askWon,6000);setInterval(askWon,180000);
 // --- Badges to wear, unlocked by the VIcePoints ---------------------------------------------------------------
 // id, points needed (the same list as in visocial.mjs), metal, name, drawing in a 24 x 24 square. All drawn here.
@@ -1647,17 +1678,47 @@ function tagChooser(data){
    if(!open){const bar=el('progress');bar.max=need;bar.value=mine;b.append(bar)}return b
  }));draw();return page
 }
+// The games of a profile, a card each with its jacket: the time, the achievements and the benchmark of that game (31/12/2026, the user).
+const timeText=min=>min<60?min+' min':(min/60).toLocaleString(locale,{maximumFractionDigits:1})+' h';
+function jacketOf(name){
+ const box=el('span','','game-jacket'),img=new Image(),key=gameKeys.get(titleKey(name));img.alt='';box.append(gameArt(key==='gta6'?'solo':name),img);setArtwork(img,{name,key,id:key?'catalog-'+key:'name-'+titleKey(name)});return box
+}
+const ownMark=()=>{const box=el('span','','game-jacket own'),img=new Image();img.alt='';img.src='/vl-vicelink.png';box.append(img);return box};
+function benchLine(b){
+ const box=el('details','','bench-line-card'),head=el('summary'),said=el('div');
+ said.append(el('b',b.score.toLocaleString(locale)+' / '+(50000).toLocaleString(locale)),el('small',b.avg.toLocaleString(locale,{maximumFractionDigits:1})+' FPS · '+(b.weather==='day'?'☀ '+dayWord():'⛈ '+stormWord())+' · '+b.pc.gpu));
+ head.append(el('i',b.rank),said,icon('down'));box.append(head,benchCard(b));return box
+}
+function gameCards(data,name){
+ const s=data.stats||{},box=el('div','','game-cards'),benches=[data.bench,data.benchDay].filter(Boolean),times=new Map();let solo=0;
+ for(const [game,min] of s.games||[]){if(game==='solo'||gameKeys.get(titleKey(game))==='gta6')solo+=min;else if(game!=='vimp'&&gameName(game))times.set(game,(times.get(game)||0)+min)}
+ const multi=(s.minutes||0)+((s.games||[]).find(g=>g[0]==='vimp')?.[1]||0),all=Object.keys(storyBadges).length;
+ if(solo||multi||benches.length||data.story.length){
+   const card=el('article','','game-card big'),body=el('div','','game-said'),line=el('div','','game-hours');
+   for(const [mode,min] of [['solo',solo],['vimp',multi]])if(min){const one=el('span');one.append(gameArt(mode),el('b',timeText(min)),el('small',mode==='solo'?badgeParts.solo():badgeParts.vimp()));line.append(one)}
+   body.append(el('h4',directoryGames.gta6));if(line.firstChild)body.append(line);
+   const won=button('',()=>trophies(name),'game-won'),bar=el('progress'),top=el('div'),last=el('div','','game-won-last');bar.max=all;bar.value=data.story.length;bar.setAttribute('aria-label',badgeTitle());
+   top.append(el('span',badgeTitle()),el('b',data.story.length+' / '+all));for(const a of data.story.slice(-7))last.append(badgePicture(a.name));won.append(top,bar);if(last.firstChild)won.append(last);body.append(won);
+   card.append(jacketOf(directoryGames.gta6),body);
+   if(benches.length){const part=el('div','','game-bench');part.append(el('h5','Benchmark'),...benches.map(benchLine));card.append(part)}
+   box.append(card)
+ }
+ const rest=el('div','','game-more');
+ for(const [game,min] of [...times].sort((a,b)=>b[1]-a[1]).slice(0,12)){const card=el('article','','game-card'),body=el('div','','game-said');body.append(el('h4',gameName(game)),el('small',timeText(min)));card.append(jacketOf(game),body);rest.append(card)}
+ if(rest.firstChild)box.append(rest);
+ const own=data.achievements.filter(a=>chatBadges.includes(a.id)||a.id==='linked'),done=own.filter(a=>a.done).length;
+ if(done){const card=button('',()=>trophies(name),'game-card link'),body=el('div','','game-said'),bar=el('progress'),top=el('div','','game-link-top');bar.max=own.length;bar.value=done;bar.setAttribute('aria-label',badgeTitle());top.append(el('span',badgeTitle()),el('b',done+' / '+own.length));body.append(el('h4','VIceLink'),top,bar);card.append(ownMark(),body);box.append(card)}
+ return box
+}
+const gamesTitle=()=>words('Jeux','Games','Spiele','Juegos','Giochi','Игры');
 function statTiles(s){
  const grid=el('div','','stat-tiles'),n=v=>v.toLocaleString(locale);
  for(const [shape,value,name] of [['chatOn',n(s.messages),words('Messages envoyés','Messages sent','Nachrichten','Mensajes enviados','Messaggi inviati','Сообщений')],['smile',n(s.received),words('Réactions reçues','Reactions received','Reaktionen erhalten','Reacciones recibidas','Reazioni ricevute','Реакций получено')],['pin',n(s.given),words('Réactions données','Reactions given','Reaktionen gegeben','Reacciones dadas','Reazioni date','Реакций поставлено')],['reply',n(s.replies),words('Réponses','Replies','Antworten','Respuestas','Risposte','Ответов')],
    ['image',n(s.pictures),words('Images partagées','Pictures shared','Bilder geteilt','Imágenes compartidas','Immagini condivise','Картинок')],['film',n(s.gifs),words('GIF envoyés','GIFs sent','GIFs gesendet','GIF enviados','GIF inviate','GIF')],['date',n(s.days),words('Jours actifs','Active days','Aktive Tage','Días activos','Giorni attivi','Активных дней')],['people',n(s.friends),words('Amis','Friends','Freunde','Amigos','Amici','Друзей')],
-   ['compass',n(s.clubs),words('Communautés','Communities','Communitys','Comunidades','Community','Сообществ')],['server',n(s.servers),words('Serveurs rejoints','Servers joined','Beigetretene Server','Servidores visitados','Server visitati','Серверов')],['pad',((s.minutes+(s.games||[]).reduce((n,g)=>n+g[1],0))/60).toLocaleString(locale,{maximumFractionDigits:1})+' h',words('Temps de jeu','Play time','Spielzeit','Tiempo de juego','Tempo di gioco','Время в игре')],['crown',n(s.story)+' / 55',words('Succès Solo','Story achievements','Solo-Erfolge','Logros de Solo','Obiettivi Solo','Успехи одиночной')]]){
+   ['compass',n(s.clubs),words('Communautés','Communities','Communitys','Comunidades','Community','Сообществ')],['server',n(s.servers),words('Serveurs rejoints','Servers joined','Beigetretene Server','Servidores visitados','Server visitati','Серверов')],['pad',((s.minutes+(s.games||[]).reduce((n,g)=>n+g[1],0))/60).toLocaleString(locale,{maximumFractionDigits:1})+' h',words('Temps de jeu','Play time','Spielzeit','Tiempo de juego','Tempo di gioco','Время в игре')]]){
    const box=el('div','','stat-tile');box.append(icon(shape),el('b',value),el('small',name));grid.append(box)
  }
- // The games played the most, with their time.
- const most=[...(s.minutes?[['vimp',s.minutes]]:[]),...(s.games||[])].sort((a,b)=>b[1]-a[1]).slice(0,8);if(!most.length)return grid;
- const all=el('div','','stat-page'),list=el('div','','game-times');const fill=()=>list.replaceChildren(...most.filter(([g])=>gameName(g)).map(([g,min])=>{const line=el('div');line.append(gameArt(g),el('b',gameName(g)),el('small',min<60?min+' min':(min/60).toLocaleString(locale,{maximumFractionDigits:1})+' h'));return line}));fill();
- all.append(grid,list);return all
+ return grid
 }
 function profileSection(title,...nodes){const s=el('div','','profile-section');s.append(el('h3',title),...nodes);return s}
 function playCard(mode){const box=el('div','','play-card'),said=el('span'),draw=()=>{said.replaceChildren(el('small',words('Joue en ce moment','Playing now','Spielt gerade','Jugando ahora','Sta giocando','Сейчас играет')),el('b',gameName(mode)||'…'));box.replaceChildren(gameArt(mode),said)};draw();return box}
@@ -1692,11 +1753,11 @@ async function profile(name){
  if(state.user)buttons.append(button(words('Message privé','Direct message','Nachricht','Mensaje','Messaggio','Сообщение'),()=>openDM(data.id,data.name),'primary dmStart'));
  const page=el('div','','profile-page'),done=data.achievements.filter(a=>a.done).length;
  if(data.bio)page.append(profileSection(words('À propos','About','Über mich','Acerca de','Informazioni','О себе'),el('p',data.bio,'bio')));
- if(data.stats)page.append(profileSection(tagWords('stats'),statTiles(data.stats)));
- if(data.bench||data.benchDay)page.append(profileSection('Benchmark',...[data.bench,data.benchDay].filter(Boolean).map(benchCard)));
+ {const games=gameCards(data,name);if(games.firstChild)page.append(profileSection(gamesTitle(),games))}
  {const all=button('',()=>trophies(name),'trophy-open');all.append(icon('crown'),el('span',trophyTitle()),el('b',(done+data.story.length)+' / '+(data.achievements.length+55)));page.append(all)}
  if(data.linked?.length)page.append(profileSection(lkw('title'),linkedList(data.linked)));
  if(data.look.links.length)page.append(profileSection(words('Liens','Links','Links','Enlaces','Link','Ссылки'),linkList(data.look.links)));
+ if(data.stats)page.append(profileSection(tagWords('stats'),statTiles(data.stats)));
  show('VIceLink',cover,top,identity,page);
  if(data.restrictions&&!['admin','banned'].includes(data.role)){
    const actions=el('div','','staff-actions');page.append(profileSection(words('Modération','Moderation','Moderation','Moderación','Moderazione','Модерация'),actions));
@@ -1817,7 +1878,7 @@ const optionTabs=()=>[
    ['voice','mic',words('Micro et son','Mic and sound','Mikro und Ton','Micro y sonido','Microfono e audio','Микрофон и звук')],
    ['notices','volume',words('Notifications','Notifications','Benachrichtigungen','Notificaciones','Notifiche','Уведомления')],
    ['keys','keyboard',words('Raccourcis clavier','Keyboard shortcuts','Tastenkürzel','Atajos de teclado','Scorciatoie','Сочетания клавиш')],
-   ['runner','pad',rw('title')],
+   ...(directoryGame==='gta6'?[['runner','pad',rw('title')]]:[]),
    ['app','gear',words('Application Windows','Windows app','Windows-App','Aplicación de Windows','App Windows','Приложение Windows')]]],
  [words('Compte et sécurité','Account and security','Konto und Sicherheit','Cuenta y seguridad','Account e sicurezza','Аккаунт и безопасность'),[
    ['privacy','eye',words('Confidentialité','Privacy','Privatsphäre','Privacidad','Privacy','Приватность')],
@@ -1966,8 +2027,8 @@ async function settingsPanel(tab='profile'){
  else if(tab==='runner')runnerOptions(page);
  else if(tab==='bench')await benchOptions(page,data);
  else if(tab==='badges'){
-   page.append(profileSection(tagWords('mine')+' · '+(data.score||0).toLocaleString(locale)+' VP',el('p',tagWords('text')),tagChooser(data)),...data.stats?[profileSection(tagWords('stats'),statTiles(data.stats))]:[]);
-   page.append(el('p',words('Le lanceur compte tes serveurs, ton temps de jeu, ton meilleur benchmark et tes succès du mode Histoire. VIceLink compte ce que tu y fais. Les autres voient seulement les badges débloqués.','The launcher counts your servers, play time, best benchmark and Story Mode achievements. VIceLink counts what you do here. Others only see unlocked badges.','Der Launcher zählt Server, Spielzeit, deinen besten Benchmark und deine Erfolge im Story-Modus. VIceLink zählt, was du hier machst. Andere sehen nur freigeschaltete Abzeichen.','El launcher cuenta tus servidores, tiempo de juego, mejor benchmark y logros del modo Historia. VIceLink cuenta lo que haces aquí. Los demás solo ven los logros desbloqueados.','Il launcher conta server, tempo di gioco, miglior benchmark e obiettivi della modalità Storia. VIceLink conta ciò che fai qui. Gli altri vedono solo i badge sbloccati.','Лаунчер считает серверы, время игры, лучший бенчмарк и достижения режима истории. VIceLink считает то, что ты делаешь здесь. Другие видят только открытые значки.')),badgeGrid(data.achievements,true,data.story))
+   page.append(profileSection(tagWords('mine')+' · '+(data.score||0).toLocaleString(locale)+' VP',el('p',tagWords('text')),tagChooser(data)),profileSection(gamesTitle(),gameCards(data,me.name)));
+   page.append(el('p',words('Le lanceur compte tes serveurs, ton temps de jeu, ton meilleur benchmark et tes succès du mode Histoire. VIceLink compte ce que tu y fais. Les autres voient seulement les badges débloqués.','The launcher counts your servers, play time, best benchmark and Story Mode achievements. VIceLink counts what you do here. Others only see unlocked badges.','Der Launcher zählt Server, Spielzeit, deinen besten Benchmark und deine Erfolge im Story-Modus. VIceLink zählt, was du hier machst. Andere sehen nur freigeschaltete Abzeichen.','El launcher cuenta tus servidores, tiempo de juego, mejor benchmark y logros del modo Historia. VIceLink cuenta lo que haces aquí. Los demás solo ven los logros desbloqueados.','Il launcher conta server, tempo di gioco, miglior benchmark e obiettivi della modalità Storia. VIceLink conta ciò che fai qui. Gli altri vedono solo i badge sbloccati.','Лаунчер считает серверы, время игры, лучший бенчмарк и достижения режима истории. VIceLink считает то, что ты делаешь здесь. Другие видят только открытые значки.')),badgeGrid(data.achievements,true,data.story),...data.stats?[profileSection(tagWords('stats'),statTiles(data.stats))]:[])
  }else if(tab==='privacy'){
    let dm=me.dm;
    const hide=el('label','','toggle'),box=el('input');box.type='checkbox';box.checked=me.invisible;
@@ -2183,6 +2244,34 @@ function youtubeCard(raw){
  img.dataset.src='https://i.ytimg.com/vi/'+id+'/hqdefault.jpg';if(mediaAllowed())img.src=img.dataset.src;
  play.append(img,el('span','▶'));card.append(play);return card
 }
+// An invite in a message: a card, as for somebody who comes in. A lobby that is over, or an invite no longer valid, says so (31/12/2026, the user).
+const invites=new Map();
+const inviteOf=link=>{try{const u=new URL(link);return /^(?:www\.)?vimp\.fr$/.test(u.hostname)||u.origin===location.origin?u.pathname.startsWith('/visocial')&&/^#invite=/.test(u.hash)&&codeFrom(u.hash)||'':''}catch{return ''}};
+async function inviteLook(code){
+ const kept=invites.get(code);if(kept?.until>Date.now())return kept.what;
+ const what=api('club?invite='+encodeURIComponent(code)).catch(e=>e.status===404?{gone:true}:null);
+ invites.set(code,{what,until:Date.now()+120000});if(await what===null)invites.delete(code);return what
+}
+const inviteNear=new IntersectionObserver(list=>{for(const e of list)if(e.isIntersecting){inviteNear.unobserve(e.target);e.target.look()}},{rootMargin:'200px'});
+function inviteCard(code,link,lobby){
+ const box=el('div','','welcome-card invite-card');box.hidden=true;
+ box.look=async()=>{
+   const it=await inviteLook(code);if(!it||!box.isConnected)return;
+   const cover=el('div','','welcome-cover'),in_=el('div','','welcome-in'),said=el('div','','welcome-said'),brief=it.gone?lobby:it.brief;
+   if(it.gone){
+     box.classList.add('gone');
+     said.append(el('span',brief?words('Lobby','Lobby','Lobby','Lobby','Lobby','Лобби'):w('invitation'),'welcome-hi'),el('b',brief?words('Lobby terminé','Lobby over','Lobby beendet','Lobby terminado','Lobby terminata','Лобби закрыто'):words('Invitation expirée','Invite expired','Einladung abgelaufen','Invitación caducada','Invito scaduto','Приглашение недействительно'),'invite-name'),el('p',brief?words('Ce lobby n’est plus disponible.','This lobby is no longer available.','Diese Lobby gibt es nicht mehr.','Este lobby ya no está disponible.','Questa lobby non è più disponibile.','Это лобби больше недоступно.'):words('Demande une nouvelle invitation.','Ask for a new invite.','Bitte um eine neue Einladung.','Pide una nueva invitación.','Chiedi un nuovo invito.','Попроси новое приглашение.')));
+     in_.append(icon(brief?'volume':'link'),said)
+   }else{
+     paintPic(cover,clubPicture(it,code),'background',false);
+     const mine=myClub(it.id),go=button('',()=>mine?openClub(mine):clubInvite(code),mine?'':'primary');go.textContent=w(mine?'open':'join');
+     said.append(el('span',brief?words('Lobby','Lobby','Lobby','Lobby','Lobby','Лобби'):kindName(it.kind),'welcome-hi'),el('b',it.name,'invite-name'),el('small',[directoryGames[it.game]||gameGeneral(),plural(it.members),it.online?it.online+' '+w('online'):''].filter(Boolean).join(' · ')));
+     in_.append(clubIcon(it,code),said,go)
+   }
+   box.replaceChildren(cover,in_);box.hidden=false;link.hidden=true
+ };
+ setTimeout(()=>inviteNear.observe(link));link.look=box.look;return box
+}
 function rich(parent,value,depth=0){
  if(depth>=8){parent.append(value);return}
  const pattern=/(`{3}|`)([\s\S]*?)\1|<(strong|b|i|em|u|s|del|code|pre|mark)>([\s\S]*?)<\/\3>|(\*\*|__|~~|\*)([^\n]+?)\5|<br\s*\/?>|https:\/\/[^\s<>]+/gi;
@@ -2192,6 +2281,7 @@ function rich(parent,value,depth=0){
    if(/^https:/i.test(m[0])){
      const link=el('a',m[0]);link.href=m[0];link.target='_blank';link.rel='noopener noreferrer';parent.append(link);
      const card=youtubeCard(m[0]);if(card)parent.append(card);
+     const code=inviteOf(m[0]);if(code)parent.append(inviteCard(code,link,/lobby|лобби/i.test(value)));
    }else if(/^<br/i.test(m[0]))parent.append(el('br'));
    else{
      const tag=m[1]?(m[1].length===3?'pre':'code'):m[3]?.toLowerCase()||{'**':'strong','*':'em','__':'u','~~':'s'}[m[5]];
@@ -2341,7 +2431,29 @@ function paintReactions(row,m,channel){
  }
  for(const {emoji,n,mine} of m.reactions){
    const b=button('',()=>toggle(emoji,!mine),'reaction');b.append(smileNode(emoji),' '+n);
-   b.setAttribute('aria-pressed',String(!!mine));b.disabled=!state.user;row.append(b)
+   b.setAttribute('aria-pressed',String(!!mine));b.disabled=!state.user;row.append(b);
+   if(state.user){
+     let tip,timer,watch,seq=0;
+     const hide=()=>{seq++;clearTimeout(timer);watch?.disconnect();tip?.remove();tip=null;document.removeEventListener('scroll',hide,true);window.removeEventListener('resize',hide)};
+     const reveal=()=>{
+       hide();const turn=seq;
+       timer=setTimeout(async()=>{
+         try{
+           const names=await api('reactionNames?'+new URLSearchParams({room:channel,id:m.id,emoji}));
+           if(turn!==seq||!b.isConnected||!names.length||!b.matches(':hover,:focus-visible'))return;
+           tip=el('div',names.join(', ')+(n>names.length?' +'+(n-names.length):''),'vl-who');
+           tip.setAttribute('role','tooltip');document.body.append(tip);
+           const rect=b.getBoundingClientRect();
+           tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,rect.left+(rect.width-tip.offsetWidth)/2))+'px';
+           tip.style.top=(rect.top>tip.offsetHeight+12?rect.top-tip.offsetHeight-6:rect.bottom+6)+'px';
+           document.addEventListener('scroll',hide,true);window.addEventListener('resize',hide);
+           watch=new MutationObserver(()=>{if(!b.isConnected||!tip?.isConnected){watch.disconnect();hide()}});
+           watch.observe(document.body,{childList:true,subtree:true})
+         }catch{}
+       },350)
+     };
+     b.onmouseenter=b.onfocus=reveal;b.onmouseleave=b.onblur=b.onpointerdown=hide
+   }
  }
 }
 // Somebody came in: their card, as one picture (banner, face, name, number). The site writes it (visocial.mjs, welcomeIn).
@@ -2384,8 +2496,8 @@ function message(m){
  if(m.everyone)post.classList.add('to-all');
  if(m.image){
    if(m.image==='video'){const v=filmNode(mediaBase+'image?id='+m.id,true);v.className='attachment';body.append(v)}
-   else{const a=el('a'),img=new Image();a.href=img.src=mediaBase+'image?id='+m.id;
-   img.alt=tr('Image jointe','Attachment');img.loading='lazy';img.className='attachment';a.target='_blank';a.rel='noopener';
+   else{const a=button('',()=>viewPhoto(img),'vl-picture'),img=new Image();img.src=mediaBase+'image?id='+m.id;
+   img.alt=tr('Image jointe','Attachment');img.loading='lazy';img.className='attachment';a.setAttribute('aria-label',img.alt);
    a.append(img);body.append(a)}
  }
  const row=el('div','','reactions');row.dataset.post=m.id;paintReactions(row,m,room);body.append(row);
@@ -2675,8 +2787,10 @@ function route(keep=false){
  if(channel==='web'&&webTabs&&tabs?.some(x=>x.id===Number(tid)))return webPage(Number(tid));
  if(channel==='messages')return messagesPage(/^\d{1,12}$/.test(tid)?Number(tid):0);
  // Pages of their own, before what sends somebody without the official community to Explore.
+ if(channel==='library')return libraryPage(tid&&Object.hasOwn(directoryGames,tid)?tid:'',true);
  if(channel==='creations')return modsPage();
  if(channel==='play')return serversPage();
+ if(channel==='ports')return portsPage();
  if(channel==='lobbies'&&state.user)return lobbiesPage();
  if(channel==='map'&&state.user)return keep===true&&exploring==='map'?rooms():mapPage(Number(tid)||0);
  if(channel==='explore'||awayFrom(channel,keep))return explorePage();
@@ -2724,7 +2838,7 @@ function route(keep=false){
 function openAddress(){
  const target=location.hash,invite=/^#invite=/.test(target)&&codeFrom(target);
  if(invite||/^#invite=/.test(target)){
-   history.replaceState(null,'',location.pathname+(exploring?exploring==='mods'?'#creations':exploring==='clips'?'#clips'+(clipOpen?'/'+clipOpen:''):exploring==='lobbies'?'#lobbies':exploring==='play'?'#play':exploring==='map'?'#map':exploring==='messages'?'#messages':exploring==='web'?'#'+tabAddress(tabs[tabOn]):'#explore':room?'#'+room:''));
+   history.replaceState(null,'',location.pathname+(exploring?exploring==='library'?location.hash:exploring==='mods'?'#creations':exploring==='clips'?'#clips'+(clipOpen?'/'+clipOpen:''):exploring==='lobbies'?'#lobbies':exploring==='play'?'#play':exploring==='ports'?'#ports':exploring==='map'?'#map':exploring==='messages'?'#messages':exploring==='web'?'#'+tabAddress(tabs[tabOn]):'#explore':room?'#'+room:''));
    if(invite)clubInvite(invite);else notify(w('badInvite'));
    return true
  }
@@ -3391,7 +3505,9 @@ document.addEventListener('pointermove',e=>{
 },{passive:true});
 // A key is kept with its Windows number: the application gives the same number to Windows, whatever the keyboard.
 const keyActions={mic:()=>$('mic').click(),sound:()=>$('sound').click(),leave:()=>leave()};
-const keys={mic:{vk:77,name:'M',ctrl:true,shift:true},sound:{vk:68,name:'D',ctrl:true,shift:true},leave:null,...saved('vi-keys',{})};
+const keys={overlay:{vk:86,name:'V',alt:true},mic:{vk:77,name:'M',ctrl:true,shift:true},sound:{vk:68,name:'D',ctrl:true,shift:true},leave:null,...saved('vi-keys',{})};
+// Alt + 6, the first key of the overlay, was nobody's choice: Alt + V takes its place (31/12/2026, the user).
+if(keys.overlay?.vk===54&&keys.overlay.alt&&!keys.overlay.ctrl&&!keys.overlay.shift)keys.overlay={vk:86,name:'V',alt:true};
 const aloneKeys=vk=>vk>=112&&vk<=135||[19,145,45].includes(vk);
 const keyText=k=>k?[k.ctrl&&'Ctrl',k.alt&&'Alt',k.shift&&words('Maj','Shift','Umschalt','Mayús','Maiusc','Shift'),k.name].filter(Boolean).join(' + '):words('Aucun','None','Keine','Ninguno','Nessuno','Нет');
 const keyRefused=new Set();
@@ -3403,17 +3519,19 @@ document.addEventListener('keydown',e=>{
    return
  }
  if(!joined||e.repeat)return;
- for(const [name,k] of Object.entries(keys))if(k&&e.keyCode===k.vk&&e.ctrlKey===!!k.ctrl&&e.altKey===!!k.alt&&e.shiftKey===!!k.shift){e.preventDefault();keyActions[name]();return}
+ for(const [name,k] of Object.entries(keys))if(name!=='overlay'&&k&&e.keyCode===k.vk&&e.ctrlKey===!!k.ctrl&&e.altKey===!!k.alt&&e.shiftKey===!!k.shift){e.preventDefault();keyActions[name]();return}
 },true);
 // In the application the keys also work while a game is in front. Windows only reserves them during a call.
 let keysTold='';
 function tellKeys(){
  if(!desktopApp)return;
+ desktopApp.postMessage('LANG\t'+locale);   // the app's own notices, in the page's language
  const now=Object.keys(keyActions).map((name,i)=>{const k=joined?keys[name]:null;return ['HOTKEY',i+1,k?(k.alt?1:0)+(k.ctrl?2:0)+(k.shift?4:0):0,k?.vk||0].join('\t')});
+ const over=keys.overlay;now.push(['HOTKEY',4,over?(over.alt?1:0)+(over.ctrl?2:0)+(over.shift?4:0):0,over?.vk||0].join('\t'));
  if(now.join()===keysTold)return;
  keysTold=now.join();for(const line of now)desktopApp.postMessage(line)
 }
-const appSettings={};
+const appSettings={};if(desktopApp)tellKeys();
 // The light near the clock (Windows app): bright while I speak.
 let talkTold='';
 function tellTalk(on){const now=joined?on?'2':'1':'0';if(desktopApp&&now!==talkTold){talkTold=now;desktopApp.postMessage('TALK\t'+now)}}
@@ -3427,8 +3545,11 @@ function appMessage(all){
  if(action==='SOUND')return soundSays?.(a==='1');
  if(action==='SOUNDS')return $('music-list')?.fill(all.slice(1).filter(Boolean));
  if(action==='KEY'&&joined)Object.values(keyActions)[a-1]?.();
- if(action==='HOTKEY'){const name=Object.keys(keyActions)[a-1];if(b==='1')keyRefused.delete(name);else{keyRefused.add(name);notify(words('Raccourci déjà pris par un autre programme : ','Shortcut already used by another program: ','Tastenkürzel wird schon von einem anderen Programm benutzt: ','Atajo ya usado por otro programa: ','Scorciatoia già usata da un altro programma: ','Сочетание уже занято другой программой: ')+keyText(keys[name]))}}
- if(action==='RUNNERS'){runners.told=true;runners.now=a||'';runners.list=all.slice(2).map(x=>x.split('|')).filter(x=>x.length===2).map(([id,file])=>({id,file}));document.querySelector('[data-runners]')?.draw();document.querySelector('.play-box')?.draw();if(exploring==='play')serversDraw();const go=$('playNow');if(go){go.hidden=!runners.now;go.lastChild.textContent=rw('play')+' · '+runnerName(runners.list.find(r=>r.id===runners.now))}return}
+ if(action==='HOTKEY'){const name=a==='4'?'overlay':Object.keys(keyActions)[a-1];if(b==='1')keyRefused.delete(name);else{keyRefused.add(name);notify(words('Raccourci déjà pris par un autre programme : ','Shortcut already used by another program: ','Tastenkürzel wird schon von einem anderen Programm benutzt: ','Atajo ya usado por otro programa: ','Scorciatoia già usata da un altro programma: ','Сочетание уже занято другой программой: ')+keyText(keys[name]))}}
+ if(action==='LIBRARY'){libraryResult(all.slice(1));return}
+ if(action==='LIBFAIL'){notify(words('Lancement impossible','Could not launch','Start fehlgeschlagen','Error al iniciar','Avvio non riuscito','Ошибка запуска'));return}
+ if(action==='LIBOK'){$('modal').close();return}
+ if(action==='RUNNERS'){runners.told=true;setTimeout(()=>{runners.asked?.();document.querySelector('.port-need')?.draw?.()});runners.now=a||'';runners.list=all.slice(2).map(x=>x.split('|')).filter(x=>x.length===2).map(([id,file])=>({id,file}));document.querySelector('[data-runners]')?.draw();document.querySelector('.play-box')?.draw();if(exploring==='play')serversDraw();if(exploring==='library')libraryAgain();const go=$('playNow');if(go){go.hidden=directoryGame!=='gta6'||!runners.now;go.lastChild.textContent=rw('play')+' · '+runnerName(runners.list.find(r=>r.id===runners.now))}return}
  if(action==='RUNNERSFOUND'){runners.looking=false;document.querySelector('.play-box')?.draw();return}
  if(action==='PLAYING'){if(a!=='1')notify(rw('failed'));return}
  if(action==='SETTINGS'){Object.assign(appSettings,{start:a==='1',stay:b==='1',version:c,over:all[4]!==undefined?all[4]==='1':null});$('app-options')?.redraw()}
@@ -3512,7 +3633,7 @@ function noticeOptions(page,field){
 }
 function keyOptions(page){
  const list=el('div','','club-rows');
- for(const [name,title] of [['mic',words('Couper ou rétablir mon micro','Mute or unmute my mic','Mikro stummschalten oder einschalten','Silenciar o activar mi micro','Muto o attivo il microfono','Выключить или включить микрофон')],['sound',words('Couper ou rétablir le son','Deafen or undeafen','Ton aus- oder einschalten','Silenciar o activar el sonido','Audio muto o attivo','Выключить или включить звук')],['leave',words('Quitter le vocal','Leave voice','Sprachraum verlassen','Salir de la voz','Lascia il vocale','Выйти из голосового')]]){
+ for(const [name,title] of [...(appSince(1,4,33)?[['overlay','Overlay VIceLink']]:[]),['mic',words('Couper ou rétablir mon micro','Mute or unmute my mic','Mikro stummschalten oder einschalten','Silenciar o activar mi micro','Muto o attivo il microfono','Выключить или включить микрофон')],['sound',words('Couper ou rétablir le son','Deafen or undeafen','Ton aus- oder einschalten','Silenciar o activar el sonido','Audio muto o attivo','Выключить или включить звук')],['leave',words('Quitter le vocal','Leave voice','Sprachraum verlassen','Salir de la voz','Lascia il vocale','Выйти из голосового')]]){
    const row=el('div','','club-row key-row'),b=button('',()=>{
      b.textContent=words('Appuie sur les touches…','Press the keys…','Tasten drücken…','Pulsa las teclas…','Premi i tasti…','Нажми клавиши…');b.classList.add('recording');
      const stop=()=>{recording=null;b.classList.remove('recording');b.textContent=keyText(keys[name])};b.onblur=stop;
@@ -3539,7 +3660,7 @@ function appOptions(page){
    box.replaceChildren(
      toggleLine(words('Démarrer avec Windows','Start with Windows','Mit Windows starten','Iniciar con Windows','Avvia con Windows','Запускать вместе с Windows'),appSettings.start,on=>desktopApp.postMessage('OPTION\tstart\t'+Number(on)),words('VIceLink s’ouvre en silence, à côté de l’horloge.','VIceLink opens quietly, next to the clock.','VIceLink öffnet sich leise neben der Uhr.','VIceLink se abre en silencio, junto al reloj.','VIceLink si apre in silenzio, vicino all’orologio.','VIceLink тихо откроется рядом с часами.')),
      toggleLine(words('Rester ouvert quand je ferme la fenêtre','Stay open when I close the window','Geöffnet bleiben, wenn ich das Fenster schließe','Seguir abierto al cerrar la ventana','Resta aperto quando chiudo la finestra','Оставаться открытым после закрытия окна'),appSettings.stay,on=>desktopApp.postMessage('OPTION\tstay\t'+Number(on)),words('Tu continues à recevoir les messages et le vocal n’est pas coupé.','You keep getting messages and voice is not cut.','Du bekommst weiter Nachrichten und der Sprachraum bleibt aktiv.','Sigues recibiendo mensajes y la voz no se corta.','Continui a ricevere messaggi e il vocale non si interrompe.','Сообщения продолжат приходить, голос не прервётся.')),
-     ...(appSettings.over===null||appSettings.over===undefined?[]:[toggleLine(words('VIceLink par-dessus le jeu (Alt + 6)','VIceLink over the game (Alt + 6)','VIceLink über dem Spiel (Alt + 6)','VIceLink encima del juego (Alt + 6)','VIceLink sopra il gioco (Alt + 6)','VIceLink поверх игры (Alt + 6)'),appSettings.over,on=>desktopApp.postMessage('OPTION\toverlay\t'+Number(on)),words('Marche avec tous les portages, jeu en plein écran fenêtré. Rien n’est ajouté au jeu. Avec VI-Engine, c’est la touche choisie dans son launcher.','Works with every port, with the game in borderless full screen. Nothing is added to the game. With VI-Engine, it is the key chosen in its launcher.','Funktioniert mit jedem Port, Spiel im randlosen Vollbild. Am Spiel wird nichts geändert. Mit VI-Engine gilt die Taste aus dessen Launcher.','Funciona con todos los ports, con el juego en pantalla completa sin bordes. No se añade nada al juego. Con VI-Engine, es la tecla elegida en su launcher.','Funziona con tutti i port, con il gioco a schermo intero senza bordi. Non si aggiunge nulla al gioco. Con VI-Engine vale il tasto scelto nel suo launcher.','Работает с любым портом, если игра в окне без рамок. К игре ничего не добавляется. С VI-Engine действует клавиша из его лаунчера.'))]),
+     ...(appSettings.over===null||appSettings.over===undefined?[]:[toggleLine(words('VIceLink par-dessus le jeu','VIceLink over the game','VIceLink über dem Spiel','VIceLink encima del juego','VIceLink sopra il gioco','VIceLink поверх игры'),appSettings.over,on=>desktopApp.postMessage('OPTION\toverlay\t'+Number(on)),words('Pour tous les jeux en mode sans bordure. Choisis la touche dans les options de raccourcis. Avec VI-Engine, c’est la touche choisie dans son launcher.','Works with every port, with the game in borderless full screen. Nothing is added to the game. With VI-Engine, it is the key chosen in its launcher.','Funktioniert mit jedem Port, Spiel im randlosen Vollbild. Am Spiel wird nichts geändert. Mit VI-Engine gilt die Taste aus dessen Launcher.','Funciona con todos los ports, con el juego en pantalla completa sin bordes. No se añade nada al juego. Con VI-Engine, es la tecla elegida en su launcher.','Funziona con tutti i port, con il gioco a schermo intero senza bordi. Non si aggiunge nulla al gioco. Con VI-Engine vale il tasto scelto nel suo launcher.','Работает с любым портом, если игра в окне без рамок. К игре ничего не добавляется. С VI-Engine действует клавиша из его лаунчера.'))]),
      ...(webTabs?[toggleLine(tw('inside'),localStorage.getItem('vl-links')==='inside',on=>localStorage.setItem('vl-links',on?'inside':'outside'),tw('insideNote'))]:[]),
      el('p','VIceLink '+appSettings.version+' · '+words('les mises à jour te sont proposées à l’ouverture','updates are offered when it opens','Updates installieren sich selbst','las actualizaciones se instalan solas','gli aggiornamenti si installano da soli','обновления ставятся сами')),(()=>{const a=link(words('Mentions légales et confidentialité','Legal notice and privacy','Impressum und Datenschutz','Aviso legal y privacidad','Note legali e privacy','Правовая информация и конфиденциальность'),'/legal.html');a.target='_blank';return a})())
  };
@@ -3698,7 +3819,7 @@ const inHome=()=>state.home!==false||!state.user,homeHash=()=>inHome()?'general'
 const homePeople=()=>(state.members||[]).filter(m=>m.home!==0);
 const clubIn=id=>Number(/^c(\d+)-/.exec(id||'')?.[1]||0);
 const myClub=id=>state?.clubs?.find(c=>c.id===id);
-const moderates=()=>place?!!myClub(place)?.can.includes('moderate'):state.moderate;
+const moderates=()=>ordinary()&&(place?!!myClub(place)?.can.includes('moderate'):state.moderate);
 const clubRoleOf=role=>myClub(place)?.roles.find(r=>r.id===role);
 const roleTitle=role=>role==='owner'?w('owner'):place?clubRoleOf(role)?.name||t('Member'):t(state.titles[role]||role);
 const plural=n=>n.toLocaleString(locale)+' '+w(n===1?'member1':'members');
@@ -3727,12 +3848,120 @@ function clubFlag(code){
  i.style.backgroundPosition=(at%16)*100/15+'% '+Math.floor(at/16)*100/(Math.ceil(flagCodes.length/16)-1)+'%';i.title=flagName(code);i.setAttribute('role','img');i.setAttribute('aria-label',i.title);return i
 }
 const flagsSorted=codes=>[...codes].sort((a,b)=>(b==='WW')-(a==='WW')||(b==='EU')-(a==='EU')||flagName(a).localeCompare(flagName(b),locale));
+// One game scope for discovery. Global communities have no game dependency.
+const directoryGames={gta6:'Grand Theft Auto VI',minecraft:'Minecraft',rust:'Rust',valheim:'Valheim',terraria:'Terraria',cs2:'Counter-Strike 2',gmod:"Garry’s Mod",palworld:'Palworld',ark:'ARK: Survival Evolved',zomboid:'Project Zomboid'};
+const gameCovers={gta6:'/vl-cover-gta6.jpeg',minecraft:'/vl-cover-minecraft.jpeg',rust:'/vl-cover-rust.jpeg',valheim:'/vl-cover-valheim.jpeg',terraria:'/vl-cover-terraria.jpeg',cs2:'/vl-cover-cs2.jpeg',gmod:'/vl-cover-gmod.jpeg',palworld:'/vl-cover-palworld.jpeg',ark:'/vl-cover-ark.jpeg',zomboid:'/vl-cover-zomboid.jpeg'};
+const featuredGames=Object.keys(directoryGames);
+const titleKey=s=>s.normalize('NFKC').toLowerCase().replace(/[™®©]/g,'').replace(/[^\p{L}\p{N}+]/gu,'');
+const gameKeys=new Map(featuredGames.map(id=>[titleKey(directoryGames[id]),id])),bySteam=new Map(),catalogArt=new Map();
+for(const [id,title,steam,gog] of globalThis.vlCatalogue||[]){
+ directoryGames[id]=title;gameKeys.set(titleKey(title),id);catalogArt.set(id,{steam,gog});if(steam)bySteam.set(String(steam),id)
+}
+const gameRows=Object.entries(directoryGames).map(([id,title])=>[id,title,id==='gta6'?'grandtheftautovi gtavi gta6 grandtheftauto6':titleKey(title)]).sort((a,b)=>Number(/^\d+$/.test(a[1]))-Number(/^\d+$/.test(b[1])));
+const quickGames=gameRows.slice(0,48).map(row=>row[0]);
+const searchGame=()=>words('Rechercher un jeu','Search games','Spiel suchen','Buscar un juego','Cerca un gioco','Найти игру');
+function gameGallery(){
+ const box=el('div','','vl-gallery'),bar=el('div','','vl-catalog-search'),q=el('input'),count=el('small'),all=button('',()=>select(''));
+ const select=id=>{$('modal').close();changeDirectory(id)};
+ all.textContent=gameAll();q.type='search';q.placeholder=searchGame();bar.append(q,count,all);
+ function draw(){
+   const term=titleKey(q.value);let matches=term?gameRows.filter(r=>r[2].includes(term)):gameRows;
+   if(term)matches.sort((a,b)=>a[2].indexOf(term)-b[2].indexOf(term)||a[2].length-b[2].length);
+   count.textContent=matches.length.toLocaleString(locale);box.replaceChildren();box.scrollTop=0;
+   let at=0;
+   function more(){
+     for(const [id,title] of matches.slice(at,at+36)){
+       const tile=button('',()=>select(id)),pic=new Image();pic.alt='';setArtwork(pic,{name:title,key:id,id:'catalog-'+id});
+       tile.append(pic,el('b',title));tile.setAttribute('aria-pressed',String(directoryGame===id));box.append(tile)
+     }
+     at+=36
+   }
+   more();box.onscroll=()=>{if(at<matches.length&&box.scrollTop+box.clientHeight>box.scrollHeight-400)more()};
+   if(!matches.length)box.append(el('p',t('Aucun résultat')))
+ }
+ q.oninput=draw;show(gameAll(),bar,box);draw();q.focus()
+}
+// Match only unambiguous exact titles across storefronts.
+const storeKey=name=>name.normalize('NFC').replace(/[™®©]/g,'').trim().toLowerCase();
+const storeIds=new Map();
+for(const [id,title] of Object.entries({"400":"Portal","440":"Team Fortress 2","550":"Left 4 Dead 2","570":"Dota 2","620":"Portal 2","730":"Counter-Strike 2","4000":"Garry's Mod","7670":"BioShock™ (2007)","7940":"Call of Duty® 4: Modern Warfare® (2007)","8500":"EVE Online","8850":"BioShock® 2","8870":"BioShock Infinite: Legacy Edition","8930":"Sid Meier's Civilization® V","10090":"Call of Duty: World at War","12210":"Grand Theft Auto IV: The Complete Edition","20920":"The Witcher 2: Assassins of Kings Enhanced Edition","21690":"Resident Evil 5","21970":"R.U.S.E.™","22370":"Fallout 3: Game of the Year Edition","22380":"Fallout: New Vegas","24010":"Train Simulator Classic","24200":"DC Universe™ Online","29720":"Guild Wars® Reforged","39210":"FINAL FANTASY XIV Online","42680":"Call of Duty®: Modern Warfare® 3 (2011)","42700":"Call of Duty®: Black Ops","47780":"Dead Space™ 2","47890":"The Sims™ 3","48700":"Mount & Blade: Warband","49520":"Borderlands 2","105600":"Terraria","107410":"Arma 3","108600":"Project Zomboid","108710":"Alan Wake","115320":"Prototype 2","201810":"Wolfenstein: The New Order","202970":"Call of Duty®: Black Ops II","203160":"Tomb Raider Game of the Year","206480":"Dungeons & Dragons Online®","208650":"Batman™: Arkham Knight","209160":"Call of Duty®: Ghosts","210970":"The Witness","211500":"RaceRoom Racing Experience","212500":"The Lord of the Rings Online™","213670":"South Park™: The Stick of Truth™","214490":"Alien: Isolation","214510":"LEGO® The Lord of the Rings™","214950":"Total War: ROME II - Emperor Edition","218620":"PAYDAY 2","219990":"Grim Dawn","220200":"Kerbal Space Program","220240":"Far Cry 3","221040":"Resident Evil 6","221100":"DayZ","223750":"DCS World Steam Edition","227300":"Euro Truck Simulator 2","228280":"Baldur's Gate: Enhanced Edition","230410":"Warframe","233450":"Prison Architect","233860":"Kenshi","236390":"War Thunder","236850":"Europa Universalis IV","238320":"Outlast","239030":"Papers, Please","239140":"Dying Light","242760":"The Forest","244210":"Assetto Corsa","244850":"Space Engineers","249130":"LEGO® Marvel™ Super Heroes","250760":"Shovel Knight: Treasure Trove","250900":"The Binding of Isaac: Rebirth","251570":"7 Days to Die","252490":"Rust","252530":"OMSI 2: Steam Edition","253230":"A Hat in Time","254700":"Resident Evil 4 (2005)","255710":"Cities: Skylines","261550":"Mount & Blade II: Bannerlord","262060":"Darkest Dungeon®","264710":"Subnautica","266410":"iRacing","268500":"XCOM® 2","268910":"Cuphead","270880":"American Truck Simulator","275850":"No Man's Sky","281990":"Stellaris","284160":"BeamNG.drive","285160":"LEGO® The Hobbit™","285900":"Gang Beasts","286160":"Tabletop Simulator","287700":"METAL GEAR SOLID V: THE PHANTOM PAIN","288470":"Fable Anniversary","289070":"Sid Meier’s Civilization® VI","289650":"Assassin's Creed® Unity","291550":"Brawlhalla","292000":"No More Room in Hell 2","292030":"The Witcher 3: Wild Hunt — Remastered","292120":"FINAL FANTASY® XIII","292730":"Call of Duty®: Infinite Warfare","294100":"RimWorld","298110":"Far Cry® 4","304240":"Resident Evil","304390":"FOR HONOR™","305620":"The Long Dark","306130":"The Elder Scrolls® Online","307960":"IL-2 Sturmovik: Battle of Stalingrad","311210":"Call of Duty®: Black Ops III","311770":"LEGO® Pirates of the Caribbean: The Video Game","312520":"Rain World","312660":"Sniper Elite 4","322170":"Geometry Dash","322330":"Don't Starve Together","323190":"Frostpunk","325610":"Total War: ATTILA","327030":"Worms W.M.D","333420":"Cossacks 3","333640":"Caves of Qud","335070":"VRC PRO","339340":"Resident Evil 0","346110":"ARK: Survival Evolved","349040":"NARUTO SHIPPUDEN: Ultimate Ninja STORM 4","350080":"Wolfenstein: The Old Blood","356190":"Middle-earth™: Shadow of War™","359320":"Elite Dangerous","359550":"Tom Clancy's Rainbow Six Siege","359870":"FINAL FANTASY X/X-2 HD Remaster","361420":"ASTRONEER","362890":"Black Mesa","364360":"Total War: WARHAMMER","367520":"Hollow Knight","368260":"Marvel's Midnight Suns","373420":"Divinity: Original Sin - Enhanced Edition","376210":"The Isle","377160":"Fallout 4","377840":"FINAL FANTASY IX","379430":"Kingdom Come: Deliverance","379720":"DOOM","380600":"Fishing Planet","381210":"Dead by Daylight","386180":"Crossout Remastered","387990":"Scrap Mechanic","391220":"Rise of the Tomb Raider™","391540":"Undertale","392110":"ENDLESS Space™ 2","392160":"X4: Foundations","393380":"Squad","394360":"Hearts of Iron IV","397540":"Borderlands 3","400750":"Call to Arms - Gates of Hell: Ostfront","405310":"LEGO® MARVEL's Avengers","410340":"Liftoff®: FPV Drone Racing","412020":"Metro Exodus","413150":"Stardew Valley","414700":"Outlast 2","418370":"Resident Evil 7 Biohazard","420530":"OneShot","427100":"Fernbus Simulator","427410":"Abiotic Factor","427520":"Factorio","431240":"Golf With Your Friends","433340":"Slime Rancher","435150":"Divinity: Original Sin 2 - Definitive Edition","436150":"Governor of Poker","437920":"Tricky Towers","438100":"VRChat","440900":"Conan Exiles Enhanced","444200":"World of Tanks Blitz","447040":"Watch_Dogs® 2","454650":"DRAGON BALL XENOVERSE 2","457140":"Oxygen Not Included","460790":"Bayonetta","460930":"Tom Clancy's Ghost Recon® Wildlands","466560":"Northgard: Definitive Edition","475150":"Titan Quest Anniversary Edition","476600":"Call of Duty®: WWII","477160":"Human Fall Flat","488790":"South Park™: The Fractured But Whole™","489630":"Warhammer 40,000: Gladius - Relics of War","489830":"The Elder Scrolls V: Skyrim Special Edition","491540":"The Bus","492720":"Tropico 6","494840":"UBOAT","495420":"State of Decay 2: Juggernaut Edition","499170":"Order of the Sinking Star","502280":"BERSERK and the Band of the Hawk","504230":"Celeste","505460":"Foxhole","513710":"SCUM","517630":"Just Cause 4 Reloaded","518790":"theHunter: Call of the Wild™","521890":"Hello Neighbor","524220":"NieR:Automata™","526870":"Satisfactory","529340":"Victoria 3","532790":"Vampire: The Masquerade® - Bloodlines™ 2","534380":"Dying Light 2 Stay Human: Reloaded Edition","535930":"Two Point Hospital","546560":"Half-Life: Alyx","548430":"Deep Rock Galactic","552520":"Far Cry® 5","552990":"World of Warships","553420":"TUNIC","553850":"HELLDIVERS™ 2","560130":"Pillars of Eternity II: Deadfire","567640":"Danganronpa V3: Killing Harmony","568220":"Lobotomy Corporation | Monster Management Simulation","573090":"Stormworks: Build and Rescue","578080":"PUBG: BATTLEGROUNDS","581320":"Insurgency: Sandstorm","582010":"Monster Hunter: World","582160":"Assassin's Creed® Origins","582660":"Black Desert","585420":"Trailmakers","588030":"Derail Valley","588650":"Dead Cells","594570":"Total War: WARHAMMER II","594650":"Hunt: Showdown 1896","595520":"FINAL FANTASY XII THE ZODIAC AGE","599140":"Graveyard Keeper","601150":"Devil May Cry 5","602960":"Barotrauma","606160":"ROUTINE","611670":"The Elder Scrolls V: Skyrim VR","611790":"House Party","612880":"Wolfenstein II: The New Colossus","613100":"House Flipper","614570":"Dishonored®: Death of the Outsider™","620980":"Beat Saber","621060":"PC Building Simulator","629730":"Blade and Sorcery","631510":"Devil May Cry HD Collection","632360":"Risk of Rain 2","632470":"Disco Elysium - The Final Cut","633230":"NARUTO TO BORUTO: SHINOBI STRIKER","635260":"CarX Drift Racing Online","637650":"FINAL FANTASY XV WINDOWS EDITION","638230":"Journey","641990":"The Escapists 2","646570":"Slay the Spire","646910":"The Crew™ 2","647830":"LEGO® Marvel Super Heroes 2","648800":"Raft","653530":"Return of the Obra Dinn","655500":"MX Bikes","666150":"Prehistoric Kingdom","667970":"VTOL VR","668580":"Atomic Heart","678950":"DRAGON BALL FighterZ","683320":"GRIS","686060":"Mewgenics","690790":"DiRT Rally 2.0","690830":"Foundation","692890":"Roboquest","699130":"World War Z","701160":"Kingdom Two Crowns","702320":"March of Empires","703080":"Planet Zoo","714010":"Aimlabs","728880":"Overcooked! 2","731490":"Crash Bandicoot™ N. Sane Trilogy","736260":"Baba Is You","739630":"Phasmophobia","740130":"Tales of ARISE","747660":"Five Nights at Freddy's: Security Breach","750920":"Shadow of the Tomb Raider: Definitive Edition","752590":"A Plague Tale: Innocence","753640":"Outer Wilds","761890":"Albion Online","766570":"Russian Fishing 4","767560":"War Robots","774361":"Blasphemous","779340":"Total War: THREE KINGDOMS","780310":"The Riftbreaker","782330":"DOOM Eternal","784080":"MechWarrior 5: Mercenaries","784150":"Workers & Resources: Soviet Republic","787480":"Phoenix Wright: Ace Attorney Trilogy","800270":"Terraforming Mars","801800":"Atomfall","805550":"Assetto Corsa Competizione","812140":"Assassin's Creed® Odyssey","813230":"ANIMAL WELL","813780":"Age of Empires II: Definitive Edition","814380":"Sekiro™: Shadows Die Twice - GOTY Edition","835570":"Conqueror's Blade","848450":"Subnautica: Below Zero","850190":"Goat Simulator 3","865360":"We Were Here Together","868360":"Project Hospital","870780":"CONTROL Ultimate Edition","880940":"Pummel Party","881020":"Granblue Fantasy: Relink","881100":"Noita","883710":"Resident Evil 2","892970":"Valheim","894020":"Death's Door","895620":"Spellcaster University","897450":"The Survivalists","899770":"Last Epoch","911400":"Assassin's Creed® III Remastered","916440":"Anno 1800","919640":"Steel Division 2","920210":"LEGO® Star Wars™: The Skywalker Saga","924970":"Back 4 Blood","933110":"Age of Empires III: Definitive Edition","934700":"Dead Island 2","936720":"Wrench","940230":"Geoplanetical","945360":"Among Us","949230":"Cities: Skylines II","951240":"Obenseuer","952060":"Resident Evil 3","960170":"DJMAX RESPECT V","960910":"Heavy Rain","960990":"Beyond: Two Souls","962130":"Grounded","965580":"Root","970830":"The Dungeon Of Naheulbeuk: The Amulet Of Chaos","974480":"Echoes of Mystralia","975370":"Dwarf Fortress","976730":"Halo: The Master Chief Collection","977400":"Cell to Singularity - Evolution Never Ends","983870":"FOUNDRY","985890":"Streets of Rage 4","990080":"Hogwarts Legacy","996580":"Spyro™ Reignited Trilogy","997010":"Police Simulator: Patrol Officers","1004640":"FINAL FANTASY TACTICS - The Ivalice Chronicles","1013320":"Firestone – Idle Clicker Online RPG","1017900":"Age of Empires: Definitive Edition","1020790":"NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS","1029690":"Sniper Elite 5","1030300":"Hollow Knight: Silksong","1040200":"Crime Scene Cleaner","1041720":"Kingdoms of Amalur: Re-Reckoning","1044720":"Farthest Frontier","1054490":"Wingspan","1056960":"Wolfenstein: Youngblood","1057090":"Ori and the Will of the Wisps","1062090":"Timberborn","1063420":"Void Crew","1066890":"Automobilista 2","1067360":"Pax Autocratica","1085660":"Destiny 2","1086940":"Baldur's Gate 3","1088710":"Yakuza 3 Remastered","1089090":"ONE PIECE: PIRATE WARRIORS 4","1091500":"Cyberpunk 2077","1092790":"Inscryption","1097430":"Book of Yog Idle RPG","1097840":"Gears 5","1101190":"Dungeon Defenders: Awakened","1105420":"Game of Thrones Winter is Coming","1105500":"Yakuza 4 Remastered","1105510":"Yakuza 5 Remastered","1113120":"IXION","1113560":"NieR Replicant™ ver.1.22474487139...","1114150":"CarX Street","1116050":"Starminer","1118520":"Paralives","1119730":"Ranch Simulator: Build, Hunt, Farm","1124300":"HUMANKIND™","1128920":"EVERSPACE™ 2","1129580":"Medieval Dynasty","1133870":"Space Engineers 2","1139980":"Travellers Rest","1140620":"CosmicBreak Universal","1142710":"Total War: WARHAMMER III","1144200":"Ready or Not","1145350":"Hades II","1145360":"Hades","1149460":"ICARUS","1150690":"OMORI","1151340":"Fallout 76","1151640":"Horizon Zero Dawn™ Complete Edition","1153410":"JDM: Japanese Drift Master","1154030":"Titan Quest II","1158160":"Coral Island","1158310":"Crusader Kings III","1162750":"Songs of Syx","1167630":"Teardown","1172380":"STAR WARS Jedi: Fallen Order™","1172470":"Apex Legends™","1172620":"Sea of Thieves: 2026 Edition","1172710":"Dune: Awakening","1174180":"Red Dead Redemption 2","1177980":"Little Kitty, Big City","1182900":"A Plague Tale: Requiem","1184370":"Pathfinder: Wrath of the Righteous - Enhanced Edition","1190000":"Car Mechanic Simulator 2021","1190970":"House Flipper 2","1196590":"Resident Evil Village","1203190":"Wreckfest 2","1203220":"NARAKA: BLADEPOINT","1203620":"Enshrouded","1205520":"Pentiment","1209970":"Blind Descent","1210320":"Potion Craft: Alchemist Simulator","1211020":"Wobbly Life","1215940":"Forever Ago","1217060":"Gunfire Reborn","1222140":"Detroit: Become Human","1222670":"The Sims™ 4","1222680":"Need for Speed™ Heat","1222700":"A Way Out","1225570":"Unravel Two","1229490":"ULTRAKILL","1235140":"Yakuza: Like a Dragon","1236720":"Spirit Island","1237320":"Sonic Frontiers","1237950":"STAR WARS™ Battlefront™ II","1237970":"Titanfall® 2","1238000":"Mass Effect™: Andromeda Deluxe Edition","1238060":"Dead Space™ 3","1238810":"Battlefield™ V","1238840":"Battlefield™ 1","1243830":"Overcooked! All You Can Eat","1244090":"Sea of Stars: Sunset Edition","1244460":"Jurassic World Evolution 2","1245620":"ELDEN RING","1248130":"Farming Simulator 22","1249970":"Test Drive Unlimited Solar Crown","1250410":"Microsoft Flight Simulator (2020) 40th Anniversary Edition","1256670":"Library Of Ruina","1258080":"Shop Titans","1259420":"Days Gone","1260320":"Party Animals","1262350":"SIGNALIS","1265920":"Life is Strange Remastered","1272080":"PAYDAY 3","1272320":"Diplomacy is Not an Option","1273400":"Construction Simulator","1274570":"DEVOUR","1282100":"REMNANT II®","1282270":"Strinova","1284190":"The Planet Crafter","1284210":"Guild Wars 2®","1285190":"Borderlands 4","1286830":"STAR WARS™: The Old Republic™","1290000":"PowerWash Simulator","1295500":"Warhammer 40,000: Battlesector","1295510":"DRAGON QUEST® XI S: Echoes of an Elusive Age™ - Definitive Edition","1295660":"Sid Meier's Civilization VII","1297900":"Gothic 1 Remake","1304930":"The Outlast Trials","1313140":"Cult of the Lamb","1324780":"Easy Red 2","1326470":"Sons Of The Forest","1328670":"Mass Effect™ Legendary Edition","1331550":"Big Ambitions","1332010":"Stray","1335200":"Action Taimanin","1336490":"Against the Storm","1341290":"We Were Here Forever","1343070":"Call to Arms: Panzer Elite","1348390":"I am an Air Traffic Controller 4","1351080":"Pharaoh™: A New Era","1353230":"Bomb Rush Cyberfunk","1356240":"Who Wants To Be A Millionaire","1358700":"STRANGER OF PARADISE FINAL FANTASY ORIGIN","1361210":"Warhammer 40,000: Darktide","1363080":"Manor Lords","1364210":"City Bus Manager","1364780":"Street Fighter™ 6","1371980":"No Rest for the Wicked","1372110":"JoJo's Bizarre Adventure: All-Star Battle R","1372280":"MELTY BLOOD: TYPE LUMINA","1374490":"RuneScape: Dragonwilds","1378990":"Crash Bandicoot™ 4: It’s About Time","1382070":"Viewfinder","1384160":"GUILTY GEAR -STRIVE-","1388590":"Yakuza 6: The Song of Life","1389990":"Oblivity - Find your perfect Sensitivity","1392860":"Little Nightmares III","1395520":"The Séance of Blake Manor","1401590":"Disney Dreamlight Valley","1407200":"World of Tanks","1419170":"My Singing Monsters","1422130":"SimRail - The Railway Simulator","1426210":"It Takes Two","1431300":"SAND: Raiders of Sophie","1435790":"Escape Simulator","1436700":"Trine 5: A Clockwork Conspiracy","1446780":"MONSTER HUNTER RISE","1449110":"The Outer Worlds 2","1449690":"The Walking Dead: The Telltale Definitive Series","1449850":"Yu-Gi-Oh! Master Duel","1451090":"Tactics Ogre: Reborn","1451190":"Undisputed","1455840":"Dorfromantik","1462040":"FINAL FANTASY VII REMAKE INTERGRADE","1465360":"SnowRunner","1465460":"Infection Free Zone","1465470":"The Crust","1466060":"Tainted Grail: The Fall of Avalon","1466640":"Road 96 🛣️","1466860":"Age of Empires IV: Anniversary Edition","1476970":"IdleOn - The Incremental MMO","1478500":"Big Walk","1479730":"Commandos: Origins","1488490":"Nivalis Nights","1493640":"Banishers: Ghosts of New Eden","1501750":"Lords of the Fallen","1511630":"TrackDayR","1522160":"Disney Epic Mickey: Rebrushed","1522820":"Orcs Must Die! 3","1527950":"Wartales","1531540":"Distant Worlds 2","1533420":"Neon White","1538550":"LEGO® Voyagers","1547000":"Grand Theft Auto: San Andreas – The Definitive Edition","1551360":"Forza Horizon 5","1551980":"Clive Barker's Hellraiser: Revival","1562430":"DREDGE","1569580":"Blue Prince","1574820":"Until Then","1577120":"The Quarry","1578650":"Citizen Sleeper","1588550":"Cairn","1592190":"BONELAB","1593030":"Terra Nil","1593500":"God of War","1594320":"Captain of Industry","1599340":"Lost Ark","1599660":"Sackboy™: A Big Adventure","1601570":"The Alters","1601580":"Frostpunk 2","1604030":"V Rising","1605220":"Dune: Spice Wars","1607250":"MY HERO ULTRA RUMBLE","1608070":"CRISIS CORE –FINAL FANTASY VII– REUNION","1611600":"WARNO","1617400":"The Bazaar","1620730":"Hell is Us","1621690":"Core Keeper","1623730":"Palworld","1627720":"Lies of P","1629520":"A Little to the Left","1631270":"StarRupture","1636440":"SILENT HILL: Townfall","1637320":"Dome Keeper","1643320":"S.T.A.L.K.E.R. 2: Heart of Chornobyl","1649240":"Returnal™","1657630":"Slime Rancher 2","1659040":"HITMAN World of Assassination","1659420":"UNCHARTED™: Legacy of Thieves Collection","1663850":"REPLACED","1665460":"eFootball™","1669000":"Age of Wonders 4","1670870":"MADiSON","1671210":"DELTARUNE","1672810":"MIO: Memories in Orbit","1672970":"Minecraft Dungeons","1676840":"For The King II","1677110":"Lightyear Frontier","1677280":"Company of Heroes 3","1677310":"In Stars And Time","1682970":"Uncrashed : FPV Drone Simulator","1684350":"The Thaumaturge","1687950":"Persona 5 Royal","1689500":"Dune: Imperium","1693980":"Dead Space","1696770":"The Mermaid Mask","1703340":"The Stanley Parable: Ultra Deluxe","1706510":"Songs of Glimmerwick","1716740":"Starfield","1721470":"Poppy Playtime","1737870":"REKA","1745510":"Lunacid","1752080":"HUNGER","1757300":"Jump Space","1761390":"Hatsune Miku: Project DIVA Mega Mix+","1771300":"Kingdom Come: Deliverance II","1774580":"STAR WARS Jedi: Survivor™","1778820":"TEKKEN 8","1782120":"ZERO Sievert","1783560":"The Last Caretaker","1790600":"DRAGON BALL: Sparking! ZERO","1794680":"Vampire Survivors","1798230":"ATMOSFAR","1799840":"Queen's Domain","1805110":"Solarpunk™","1805320":"Romestead","1808500":"ARC Raiders","1809540":"Nine Sols","1812090":"Escape Academy","1812450":"Bellwright","1817070":"Marvel’s Spider-Man Remastered","1817190":"Marvel’s Spider-Man: Miles Morales","1817230":"Hi-Fi RUSH","1818450":"STALZONE","1824220":"Chivalry 2","1826420":"CarX Drift Racing Online 2","1845250":"Rubinite","1845910":"Dragon Age™: The Veilguard","1849250":"EA SPORTS™ WRC","1850570":"DEATH STRANDING DIRECTOR'S CUT","1853440":"Tropico 7","1857950":"VEIN","1858720":"Message From Aliens","1867240":"WARDOGS","1868140":"DAVE THE DIVER","1874880":"Arma Reforger","1875580":"Mina the Hollower","1881200":"TRYP FPV: Drone Racer Simulator","1887840":"Another Crab's Treasure","1888160":"ARMORED CORE™ VI FIRES OF RUBICON™","1888930":"The Last of Us™ Part I","1895880":"Ratchet & Clank: Rift Apart","1898300":"ASKA","1902960":"Lost Records: Bloom & Rage","1903340":"Clair Obscur: Expedition 33","1904480":"Absolum","1911610":"Windblown","1912410":"Minecraft Dungeons II","1913120":"Tears of Metal","1913370":"OPERATOR","1929610":"Demonologist","1931770":"Chants of Sennaar","1934680":"Age of Mythology: Retold","1938090":"Call of Duty®","1940340":"Darkest Dungeon® II","1942280":"Brotato","1943950":"Escape the Backrooms","1954200":"Kena: Bridge of Spirits","1962663":"Call of Duty®: Warzone™","1962700":"Subnautica 2","1963610":"Road to Vostok","1963680":"GUNDAM ROGUE ORBIT","1966720":"Lethal Company","1969370":"LEGO® Party!","1971650":"OCTOPATH TRAVELER II","1973530":"Limbus Company","1984270":"Digimon Story Time Stranger","1985810":"Call of Duty®: Black Ops Cold War","1989270":"Slay the Princess — The Pristine Cut","1995520":"Pax Dei","1995890":"Aerofly FS 4 Flight Simulator","1997040":"MARVEL SNAP","2000950":"Call of Duty®: Modern Warfare®","2001120":"Split Fiction","2005160":"Naheulbeuk's Dungeon Master","2008920":"Lorelei and the Laser Eyes","2014780":"X-Plane 12","2050650":"Resident Evil 4","2054970":"Dragon's Dogma 2","2057760":"Esoteric Ebb","2058190":"Lost Judgment","2060160":"The Farmer Was Replaced","2062430":"BALL x PIT","2071280":"Ravenswatch","2072450":"Like a Dragon: Infinite Wealth","2073250":"Rift of the NecroDancer","2073620":"Arena Breakout: Infinite","2073850":"THE FINALS","2074920":"The First Descendant","2075800":"STAR WARS Zero Company™","2087540":"Escape from Playtime","2101960":"Cronos: The New Dawn","2104890":"RoadCraft","2114740":"Blasphemous 2","2116120":"Incursion Red River","2124120":"SULFUR","2124490":"SILENT HILL 2","2129530":"REANIMAL","2131680":"METAL GEAR & METAL GEAR 2: Solid Snake","2133760":"Tiny Bookshop","2138710":"Sifu","2138720":"REMATCH","2139460":"Once Human","2141730":"Backrooms: Escape Together","2141910":"Magic: The Gathering Arena","2142790":"Fields of Mistria","2146170":"Baten Kaitos I & II HD Remaster","2155180":"Pioneers of Pagonia","2157560":"Granblue Fantasy Versus: Rising","2161700":"Persona 3 Reload","2162800":"shapez 2 - Factory","2168680":"Nuclear Option","2169200":"Sniper Elite: Resistance","2172010":"Until Dawn™","2178590":"Coin Pusher Casino","2183900":"Warhammer 40,000: Space Marine 2","2185060":"Two Point Museum","2186680":"Warhammer 40,000: Rogue Trader","2186990":"Fatekeeper","2187220":"Apollo Justice: Ace Attorney Trilogy","2198150":"Tiny Glade","2203070":"Dragonheir: Silent Gods","2208570":"Dark Hours","2208920":"Assassin's Creed Valhalla","2213700":"Sintopia","2215200":"LEGO® Batman™: Legacy of the Dark Knight","2215390":"Five Nights at Freddy's: Secret of the Mimic","2215430":"Ghost of Tsushima DIRECTOR'S CUT","2221490":"Tom Clancy’s The Division® 2","2223980":"Nomad Drive","2225070":"Trackmania","2228280":"MEMORIAPOLIS","2230980":"Caribbean Legend","2231380":"Tom Clancy's Ghost Recon® Breakpoint","2239150":"Thronefall","2239670":"Glory To The Heroes™","2240620":"UNBEATABLE","2244210":"Echoes of Aincrad","2246340":"Monster Hunter Wilds","2250600":"Disgaea 7: Vows of the Virtueless","2261430":"LumenTale: Memories of Trey","2272360":"Warhammer 40,000: Dawn of War IV","2277560":"WUCHANG: Fallen Feathers","2281730":"Combat Master: Season 5","2285550":"Doloc Town","2288340":"ACE COMBAT 8: WINGS OF THEVE","2290180":"Riders Republic","2300320":"Farming Simulator 25","2305640":"Bladesong","2313700":"Constance","2315050":"We Were Here Tomorrow","2320980":"Loftia","2321470":"Deep Rock Galactic: Survivor","2322010":"God of War Ragnarök","2327720":"City Car Driving 2.0","2328760":"Pinball FX","2331020":"Tales of Berseria Remastered","2333000":"Silver Pines","2344520":"Diablo® IV","2350790":"Moonlighter 2: The Endless Vault","2357570":"Overwatch®","2358720":"Black Myth: Wukong","2362050":"MY HERO ACADEMIA: All’s Justice","2362060":"CODE VEIN II","2369390":"Far Cry® 6","2373990":"Solo Leveling: ARISE OVERDRIVE","2379780":"Balatro","2397300":"Half Sword","2397320":"Bus Simulator 27","2399420":"Le Mans Ultimate","2399830":"ARK: Survival Ascended","2401970":"Ace Attorney Investigations Collection","2406770":"Bodycam","2408820":"Luma Island","2411200":"Underkeep","2416450":"MOUSE: P.I. For Hire","2417610":"METAL GEAR SOLID Δ: SNAKE EATER","2420110":"Horizon Forbidden West™ Complete Edition","2420660":"Neva","2424420":"Avatar Legends: The Fighting Game","2426530":"Nova Roma","2426960":"Summoners War","2428810":"LEGO® Horizon Adventures™","2429190":"Amerzone - The Explorer's Legacy","2429640":"Throne and Liberty","2432860":"MENACE","2436940":"Sephiria","2437170":"SMITE 2","2440510":"Forza Motorsport","2442460":"Citizen Sleeper 2: Starward Vector","2444750":"Shape of Dreams","2447980":"Crown Gambit","2453160":"Sword of the Sea","2455360":"Cooking Simulator 2: Better Together","2455640":"Romancing SaGa 2: Revenge of the Seven","2456740":"inZOI","2457220":"Avowed","2475460":"SOS OPS!","2477010":"Ticket to Ride®","2478970":"Tomb Raider I-III Remastered Starring Lara Croft","2479810":"Gray Zone Warfare","2481240":"HavenCraft","2482760":"Hunting Simulator 3","2483190":"Forza Horizon 6","2486820":"Sonic Racing: CrossWorlds","2487190":"Main Sequence","2489330":"Whiskerwood","2492040":"FATAL FURY: City of the Wolves","2495100":"Hello Kitty Island Adventure","2499860":"DRAGON QUEST VII Reimagined","2507950":"Delta Force","2509200":"ERA ONE","2513280":"SONIC X SHADOW GENERATIONS","2515020":"FINAL FANTASY XVI","2521170":"Looking For Fael","2523720":"Gears of War: Reloaded","2523770":"The Lord of the Rings: War in the North™ - Legacy Edition","2524850":"Denshattack!","2525380":"Tomb Raider IV-VI Remastered","2527160":"Desktop Explorer","2530980":"Tales of Graces f Remastered","2531310":"The Last of Us™ Part II Remastered","2536520":"Diablo II: Resurrected – Infernal Edition","2537590":"Microsoft Flight Simulator 2024","2542020":"Duskfade","2543830":"Way of the Hunter 2","2544110":"Broken Sword - Shadow of the Templars: Reforged","2552430":"KINGDOM HEARTS -HD 1.5+2.5 ReMIX-","2561580":"Horizon Zero Dawn™ Remastered","2564910":"CRYO","2567870":"Chained Together","2572040":"Woodo","2584270":"Mortal Shell II","2590240":"METRO 2039","2592160":"Dispatch","2605790":"Deep Rock Galactic: Rogue Core","2615540":"VOID/BREAKER","2622380":"ELDEN RING NIGHTREIGN","2623190":"The Elder Scrolls IV: Oblivion Remastered","2624870":"Life is Strange: Reunion","2625420":"Drive Beyond Horizons","2627260":"NINJA GAIDEN 4","2634950":"Tokyo Xtreme Racer","2638890":"Onimusha: Way of the Sword","2644470":"PICO PARK 2","2646460":"Soulmask","2651280":"Marvel's Spider-Man 2","2658510":"Animal Shelter 2","2659460":"Blood of Rome","2660460":"Aviassembly","2661300":"Grounded 2","2668510":"Red Dead Redemption","2670630":"Supermarket Simulator","2677660":"Indiana Jones and the Great Circle","2678080":"Tides of Tomorrow 🌊","2679460":"Metaphor: ReFantazio","2680010":"The First Berserker: Khazan","2681030":"Outbound","2684630":"Endacopia","2686630":"Voyagers of Nera","2688950":"Planet Coaster 2","2694490":"Path of Exile 2","2697000":"The Legend of Khiimori","2698940":"The Crew Motorfest","2703850":"Rooftops & Alleys: The Parkour Game","2707930":"Palia","2713000":"Resonance: A Plague Tale Legacy","2716400":"The Rise of the Golden Idol","2717010":"KALPA: Cosmic Symphony","2721890":"Öoo","2737070":"Crime Simulator","2738490":"Sol Cesto","2742830":"Monster Train 2","2747330":"Species: Unknown","2749950":"Esports Manager 2026","2751000":"Prince of Persia The Lost Crown","2753900":"The King is Watching","2753970":"MARVEL Cosmic Invasion","2754380":"The Roottrees are Dead","2763740":"Revolution Idle","2767030":"Marvel Rivals","2769570":"Fable","2776900":"The Eminence in Shadow: Master of Garden","2780980":"LOCKDOWN Protocol","2784470":"9 Kings","2799860":"INAZUMA ELEVEN: Victory Road","2806050":"Halo: Campaign Evolved","2806640":"The Talos Principle: Reawakened","2807960":"Battlefield™ 6","2815070":"RIDE 6","2819520":"Viking Rise","2821610":"Echoes of the End: Enhanced Edition","2827200":"MIMESIS","2828020":"Citystate Metropolis","2828710":"Valor Mortis","2835570":"Buckshot Roulette","2840770":"Avatar: Frontiers of Pandora™","2842040":"Star Wars Outlaws","2852190":"Monster Hunter Stories 3: Twisted Reflection","2862860":"Ukrainian Fight Drone Simulator (UFDS) - FPV drone simulator","2863640":"The Midnight Walk","2863680":"ZERO PARADES: Director's Cut","2868840":"Slay the Spire 2","2870790":"Dumpster Gang","2871520":"Deep Dish Dungeon","2878450":"Master of Command","2878600":"Harry Potter: Quidditch Champions","2879840":"Escape Simulator 2","2881650":"Content Warning","2885870":"Strange Antiquities","2887580":"Active Matter","2902720":"SPAM","2904000":"The Spell Brigade","2909400":"FINAL FANTASY VII REBIRTH","2914150":"Yunyun Syndrome!? Rhythm Psychosis","2916430":"Fast Food Simulator","2916700":"Attack on Titan 3 / A.O.T. 3","2917030":"Echocalypse: The Scarlet Covenant","2928600":"Demon Slayer -Kimetsu no Yaiba- The Hinokami Chronicles 2","2929250":"over the hill","2933130":"The Lord of the Rings: Return to Moria™","2947440":"SILENT HILL f","2948190":"World of Sea Battle","2950340":"LEGO® Harry Potter™ Collection","2950790":"IRON NEST: Heavy Turret Simulator","2958130":"Jurassic World Evolution 3","2963950":"Persona 4 Revival ","2964090":"World of Warships: Legends","2968420":"PowerWash Simulator 2","2975950":"Solasta II","2988580":"Yakuza 0 Director's Cut","2989180":"Darwin's Paradox!","2993780":"FANTASY LIFE i: The Girl Who Steals Time","3008130":"Dying Light: The Beast","3008740":"Winter Burrow","3010850":"Gears of War: E-Day","3014080":"The Hundred Line -Last Defense Academy-","3014320":"OCTOPATH TRAVELER 0","3017860":"DOOM: The Dark Ages","3021100":"Five Hearts Under One Roof","3028330":"Battlefield™ REDSEC","3035570":"Assassin's Creed Mirage","3041230":"Windrose","3052450":"Morimens","3053950":"Dungeon Rampage Remastered","3058630":"Assetto Corsa EVO","3059520":"F1® 25","3061570":"Persona5: The Phantom X","3061810":"Like a Dragon: Pirate Yakuza in Hawaii","3061930":"CLUTCH","3065800":"Marathon","3065940":"Gallipoli","3070070":"TCG Card Shop Simulator","3092660":"Reverse: 1999","3097560":"Liar's Bar","3105440":"Heroes of Might and Magic: Olden Era","3115160":"Warhammer 40,000: Boltgun 2","3115220":"Town to City","3123410":"Atelier Yumia: The Alchemist of Memories & the Envisioned Land","3124340":"Demeo x Dungeons & Dragons: Battlemarked","3124540":"Far Far West","3156770":"Witchfire","3159330":"Assassin’s Creed Shadows","3161310":"Hela: of Mice & Magic","3164330":"Infinity Nikki","3164500":"Schedule I","3180070":"No, I'm not a Human","3188660":"Motocross The Game","3188960":"Use Your Words 2","3189340":"Dungeons of Eternity","3195440":"Welcome to Elderfield","3204330":"County of Fortune","3215050":"Surviving Mars: Relaunched","3216520":"Sandcastle","3218230":"ArcheAge Chronicles","3218350":"Melvor Idle 2: A RuneScape Adventure","3219030":"Planet Zoo 2","3219630":"Halloween: The Game","3224600":"Am I Nima","3224770":"Umamusume: Pretty Derby","3230960":"EXODUS","3240220":"Grand Theft Auto V Enhanced","3241660":"R.E.P.O.","3259780":"FINAL FANTASY RESONANCE","3271280":"Shroom and Gloom","3274580":"Anno 117: Pax Romana","3275210":"Pionero Capital","3280350":"DEATH STRANDING 2: ON THE BEACH","3285880":"MONOMOON","3293260":"Waterpark Simulator","3296060":"Escape Academy 2: Back 2 School","3299080":"Snow Resort Simulator","3308670":"GIRLS' FRONTLINE 2: EXILIUM","3310530":"Fairground Online","3314070":"The Sims™ 2 Legacy Collection","3314790":"CloverPit","3321460":"Crimson Desert Enhanced","3326230":"Hozy","3337380":"Tabletop Tavern","3357650":"PRAGMATA","3370870":"Berry Bury Berry","3375110":"Tiny Eden","3375780":"Trails in the Sky 1st Chapter","3384600":"Professor Layton and the New World of Steam","3393110":"AION 2","3393280":"Anime Shop Simulator ✨","3399920":"Infinite Rails","3404260":"Dead as Disco","3405340":"Megabonk","3419080":"The Regreening","3419520":"Quarantine Zone: The Last Check","3448650":"Aliens: Fireteam Elite 2","3450310":"Europa Universalis V","3489700":"Stellar Blade™","3493540":"Transport Fever 3","3498670":"Drink the Ocean","3499520":"Piano Glow","3504050":"Hillthorn","3513350":"Wuthering Waves","3527290":"PEAK","3552140":"Retro Rewind - Video Store Simulator","3556750":"Warhammer 40,000: Dawn of War - Definitive Edition","3558670":"Tomb Raider: Legacy of Atlantis","3560670":"OpenFront","3564740":"Where Winds Meet","3569420":"Chained Beasts","3581230":"Cozy Game Restoration","3585490":"Standard Procedures","3595230":"Call of Duty®: Modern Warfare® II","3595270":"Call of Duty®: Modern Warfare® III","3606480":"Call of Duty®: Black Ops 7","3624140":"Wanderburg","3629430":"DREADMOOR","3641000":"The Incident at Galley House","3669570":"Alchemy Factory","3669620":"Warhammer Survivors","3669870":"CONTROL Resonant","3672400":"Farever","3678970":"TBH: Task Bar Hero","3679080":"The Seven Deadly Sins: Origin","3681010":"Nioh 3","3687090":"Dice Hoarder","3699590":"Well Dweller","3699850":"The Devil's Due","3717070":"WWE 2K26","3717330":"Yakuza Kiwami","3717340":"Yakuza Kiwami 2","3722330":"Shift At Midnight","3727090":"Horses of Hoofprint Bay","3731020":"Five Hearts Under One Roof season2","3739580":"KORRIDOR","3751230":"Danganronpa 2x2","3751260":"The Blood of Dawnwalker","3751950":"Assassin's Creed Black Flag Resynced","3758950":"Death at Fleming Manor","3764200":"Resident Evil Requiem","3764730":"Winter Resort Simulator 3","3768760":"007 First Light","3787240":"MARVEL Tōkon: Fighting Souls","3788110":"DungeonBox","3797790":"Abyssal Lapidary","3808690":"Pathogenic","3812600":"ReStory: Chill Electronics Repairs","3834090":"YAPYAP","3844970":"Burglin' Gnomes","3858650":"Crushed In Time","3859630":"METAL GEAR SOLID: MASTER COLLECTION Vol.2","3875050":"MotoGP™26","3878090":"Pixel Survivors: Defense","3883570":"Invokyr","3884860":"The Wolf Among Us Remastered","3892270":"Gamble With Your Friends","3904850":"Approximately Up","3905450":"WheelMates","3914860":"Moss: The Forgotten Relic ","3917090":"Assetto Corsa Rally","3920610":"FATAL FRAME II: Crimson Butterfly REMAKE","3932890":"Escape from Tarkov","3934270":"How Many Dudes?","3936520":"Tour de France 2026","3936530":"Pro Cycling Manager 26","3937550":"Yakuza Kiwami 3 & Dark Ties","3940610":"EA SPORTS™ Madden NFL 27","3948120":"Scritchy Scratchy","3949040":"RV There Yet?","3960600":"Warrior Cats: Clans of the Forest","4001890":"How to Fish","4019220":"Dressmaker","4025700":"Heartopia","4032350":"EA SPORTS™ College Football 27","4078430":"STAR WARS: Galactic Racer™","4080030":"The Message from Deep Space","4080220":"EA SPORTS FC™ 27","4084710":"Rayman Legends Retold","4088360":"Funeral for the Sun","4094660":"Rivage","4096830":"S.O.N.A.R. - Submarine Operators Not Actually Ready","4108000":"Machine Party","4113940":"Sovereign Tower","4115450":"Phantom Blade Zero","4121170":"Fears to Fathom® - Scratch Creek","4126040":"Aniimo","4131730":"VHOLUME","4139890":"TROLLHEIM: GNOMES","4150720":"Drunken Goddess Reflux","4159680":"Barfender: CO-OP Bar Simulator","4160210":"The Artisan of Glimmith","4162040":"Zenless Zone Zero","4167640":"Horde of Distraction","4171850":"Trees Hate You","4183130":"WE'RE ALL IN!","4197610":"Librarian: Tidy Up the Arcane Library!","4223290":"Mega Man: Dual Override","4223760":"Foundation: Galactic Frontier","4225980":"Trails in the Sky 2nd Chapter","4231820":"Castlevania: Belmont's Curse","4245560":"Spyro™: A Realm Beyond","4251460":"Godzilla: Destroy All Monsters Melee Remastered","4253570":"Reshine","4259190":"Kingdom Rush 6: Genesis TD","4259360":"Milki Delivery","4260840":"STRANGER THAN HEAVEN","4262460":"ROB RUN","4282500":"hololive Dreams","4294490":"KOTAMON: My Sis Found A Super-Rare Card In Her Cereal Box, So I Became A Garbage Man To Find The Entire Collection And Earn $1,000,000","4304060":"SONIC PICO PARK","4312190":"CRACK","4314170":"Jibbers","4317690":"Crimson Moon","4324480":"Dirty Business","4348910":"Probably Stolen - Cyberpunk Shopkeeper Sim","4354570":"FINAL FANTASY VII REVELATION","4356430":"NBA 2K27","4358690":"Graveyard Keeper 2","4369130":"Chop Chop Inc.","4370210":"Split Brain Samsara","4380490":"Cat Mail Co.","4384550":"Call of Duty®: Black Ops 6","4411580":"Geareo","4411720":"Pro Basketball Manager 2027","4412320":"Dumb Ways to Build","4421010":"Bills Must Be Paid","4429430":"Origins Trading Card Game","4433840":"Starlit Archive: Idle Collector","4435490":"Call of Duty®: Modern Warfare® 4","4452700":"STAGE TOUR","4459590":"Slotbound","4461460":"Fantasy Blacksmith Simulator","4493130":"Ski-E-O! Ski Resort Tycoon","4508340":"NTE: Neverness to Everness","4530370":"Football Manager 27","4570720":"DragonSword : Awakening","4576490":"Casualties: Unknown","4618570":"Booster Pack Heroes","4627110":"Fell & Sell","4653750":"The Brave Few","4656000":"BOMBANANA!","4659620":"Touhou Koumakyou: New Classic - the Embodiment of Scarlet Devil","4661070":"HANDS OVER","4678800":"Train Sim World® 7 ","4704690":"MECCHA CHAMELEON","4707700":"Gold Mining Simulator - Definitive Edition","4715160":"Finals Week ✍🏻","4732690":"Arknights: Endfield","4738100":"10 Million Pixels","4738220":"NGL Biathlon 2027","4767480":"Lords of the Fallen II","4824220":"Meltdown Crew","4836540":"Company of Heroes 3: Final Stand","4876650":"Never Sort By Color","4893850":"The Serena Villa Files","4929280":"Act Normal","4935330":"The Backrooms : Threshold","4954910":"Scam With Your Friends","4981570":"Wand & Order: Tidy up the magic shop!","4984400":"Towers of Babble","4990940":"PC Store Together","4992070":"Sort Them Ducks","4992660":"Scawy Game","5019180":"Epic Seven","5037200":"just volleyball","5037510":"Playrooms","5053820":"Mimic Party","5061700":" Chill Boats: Sailing & Boat Simulator","5064170":"Go Next!","5064340":"DinoBones: Tidy Up the Museum","5066010":"Here Comes the Horde","5099290":"Dub Night Live","5117550":"Fart Together","5133900":"Can 'Em All","5138990":"Unharvest","5152560":"Quadrillion Carrots","5160800":"Find The Needle","5175310":"Worst Class Ever","5181520":"Mycelarium","5185890":"Zombies Aren't Real","5200620":"Dungeonbound","5228920":"Brick by Brick: Tidy Up the Small Town!","5246700":"Defilade","5258340":"One Million Coins","5266240":"Potato Please","5275590":"Dirt Town","5279840":"SCRAPSCRAP","5306540":"Groundwork Simulator","5335510":"Moon Sweepers","5427110":"Lost Bitcoin","5458210":"How They Built the Pyramids","5458740":"DataCenter Tycoon","5460910":"Mayday Airways","5472080":"SHRED A BILLION","5475960":"Incremental Traffic","5484940":"World League Football","5489350":"Galaxy Unwritten","5527800":"No Asteroids","5533400":"Dropnauts","5537490":"Darts Player Simulator","5575420":"Put Out The Sun","5595110":"Little Shit Farm","5608670":"Bow Before the Horde","5695060":"No More BzZz","5735060":"Auto Supply Simulator","5783200":"Boom and Bust: A Minister's Dilemma"})){
+ const key=storeKey(title);storeIds.set(key,storeIds.has(key)?null:id)
+}
+function gameSteam(g){return /^steam-(\d+)$/.exec(g.id)?.[1]||catalogArt.get(g.key)?.steam||storeIds.get(storeKey(g.name))}
+function setArtwork(img,g){
+ const cache='vl-cover:'+g.id;img.loading='lazy';img.referrerPolicy='no-referrer';
+ const steam=gameSteam(g),local=localStorage.getItem(cache);
+ const sources=[local?.startsWith('data:image/webp;base64,')&&local,gameCovers[g.key],steam&&appSince(1,4,34)&&g.id.startsWith('steam-')&&'/app/cover?id='+steam];
+ if(steam){
+   const base='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/'+steam+'/';
+   sources.push(base+'library_600x900.jpg','https://cdn.akamai.steamstatic.com/steam/apps/'+steam+'/library_600x900.jpg',base+'header.jpg','https://cdn.akamai.steamstatic.com/steam/apps/'+steam+'/header.jpg')
+ }
+ const gid=/^gog-(\d+)$/.exec(g.id)?.[1]||catalogArt.get(g.key)?.gog;
+ const hash=globalThis.vlGog?.[gid];
+ if(hash)sources.splice(1,0,'https://images.gog-statics.com/'+hash+'.jpg');
+ const title=({'GTA: San Andreas':'Grand Theft Auto: San Andreas','GTA: Vice City':'Grand Theft Auto: Vice City'})[directoryGames[g.key]]||directoryGames[g.key];
+ if(title&&!/[\/]/.test(title))sources.push('https://static-cdn.jtvnw.net/ttv-boxart/'+encodeURIComponent(title)+'-285x380.jpg');
+ const urls=sources.filter(Boolean);
+
+ const next=()=>{const url=urls.shift();if(!url){img.hidden=true;img.parentElement?.classList.add("vl-no-art");return}img.src=url};
+ img.onerror=next;img.onload=()=>{if(img.naturalWidth<70)next();else img.classList.toggle('landscape',img.naturalWidth>img.naturalHeight)};next();
+}
+function gameJacket(g){
+ const tile=button('',()=>{},'vl-jacket'),img=new Image(),cache='vl-cover:'+g.id;
+ tile.title=words('Choisir une jaquette','Choose cover','Cover wählen','Elegir portada','Scegli copertina','Выбрать обложку');
+ tile.setAttribute('aria-label',tile.title+' · '+g.name);img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';
+ tile.append(el('b',g.name.slice(0,1).toUpperCase()),img);setArtwork(img,g);
+ tile.onclick=()=>{const choose=el('input');choose.type='file';choose.accept='image/jpeg,image/png,image/webp';choose.onchange=async()=>{
+   if(!choose.files.length)return;
+   try{const file=choose.files[0];if(!['image/jpeg','image/webp','image/png'].includes(file.type))throw Error('format');const photo=await shrink(file,320,480);img.hidden=false;img.src=photo.url;keep(cache,'data:image/webp;base64,'+photo.data)}catch{badPic(25)}
+ };choose.click()};
+ return tile
+}
+const gameTitle=()=>words('Jeu','Game','Spiel','Juego','Gioco','Игра');
+const gameAll=()=>words('Tous les jeux','All games','Alle Spiele','Todos los juegos','Tutti i giochi','Все игры');
+const gameGeneral=()=>words('Multijeux','Multigame','Spielübergreifend','Multijuego','Multigioco','Разные игры');
+let directoryGame=localStorage.getItem('vl-directory-game')||'';
+if(!Object.hasOwn(directoryGames,directoryGame))directoryGame='';
+const hasGameMap=()=>!!directoryGame&&directoryGame!=='minecraft';
+function gameSelect(value,mode){
+ const pick=el('select');pick.setAttribute('aria-label',gameTitle());pick.className='vl-game';
+ if(mode==='scope')pick.add(new Option(gameAll(),''));
+ if(mode==='club')pick.add(new Option(gameGeneral(),'global'));
+ for(const id of quickGames)pick.add(new Option(directoryGames[id],id));
+ if(value&&catalogArt.has(value)&&!quickGames.includes(value))pick.add(new Option(directoryGames[value],value));
+ pick.add(new Option('⌕  '+searchGame()+'…','__search'),mode?1:0);
+ pick.addEventListener('change',e=>{
+   if(pick.value!=='__search'){value=pick.value;return}
+   e.stopImmediatePropagation();pick.value=value;
+   if(mode==='scope')return gameGallery();
+   const panel=el('div','','vl-inline-games'),q=el('input'),list=el('div');
+   q.type='search';q.placeholder=searchGame();panel.append(q,list);pick.after(panel);pick.hidden=true;
+   const close=()=>{panel.remove();pick.hidden=false;pick.focus()};
+   const draw=()=>{const term=titleKey(q.value);list.replaceChildren();
+     for(const [id,title] of gameRows.filter(r=>(r[0]!=='gta6'||pick.querySelector('[value=gta6]'))&&r[2].includes(term)).sort((a,b)=>a[2].indexOf(term)-b[2].indexOf(term)).slice(0,60)){
+       const b=button('',()=>{if(!pick.querySelector('[value="'+id+'"]'))pick.add(new Option(title,id));pick.value=id;close();pick.dispatchEvent(new Event('change',{bubbles:true}))});b.textContent=title;list.append(b)
+     }
+   };
+   q.oninput=draw;q.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();close()}if(e.key==='Enter'){e.preventDefault();list.firstChild?.click()}};
+   panel.prepend(button('×',close));draw();q.focus()
+ },true);
+ pick.value=value;return pick
+}
+function changeDirectory(id){
+ directoryGame=id;keep('vl-directory-game',id);
+ serverPick.app='';serversShown=30;modLook.show='online';modLook.kind='';modLook.from=0;
+ $('explore').dataset.drawn='';
+ if(!id&&['play','mods','clips','ports'].includes(exploring)||exploring==='ports'&&id!=='gta6'){location.hash='explore';drawBand();return}
+ if(exploring==='play')serversPage();else if(location.hash==='#map'||exploring==='map')mapPage();else if(exploring==='mods')modsPage();else if(exploring==='clubs')explorePage();else location.hash='explore'
+}
 function clubCard(c,actions=[],code){
  const card=el('article','','club-card'),art=el('div','','club-art'),body=el('div','','club-body'),line=el('div','','club-line');
  card.style.setProperty('--tint',c.color);paintPic(art,clubPicture(c,code),'background',false);
  art.append(el('span',kindName(c.kind),'club-tag'));if(c.adult)art.append(el('span','18+','club-tag club-adult'));if(!c.public){const lock=el('span','','club-tag');lock.append(icon('lock'),w('private'));art.append(lock)}
  if(c.flags?.length){const row=el('span','','club-flags');row.append(...c.flags.map(clubFlag));art.append(row)}
- line.append(el('span',plural(c.members)));if(c.online){const on=el('span',c.online+' '+w('online'),'club-on');line.append(on)}
+ // Signs in place of words: the line never breaks, whatever the language (31/12/2026, the user).
+ const sign=(shape,n,said,cls)=>{const x=el('span','',cls);if(shape)x.append(icon(shape));x.append(n.toLocaleString(locale));x.title=said;x.setAttribute('aria-label',said);return x};
+ line.append(el('span',directoryGames[c.game]||gameGeneral(),'club-game'),sign('people',c.members,plural(c.members),'club-sign'));if(c.online)line.append(sign('',c.online,c.online+' '+w('online'),'club-on club-sign'))
  body.append(clubIcon(c,code),el('h3',c.name||w('namePlace')),el('p',c.about||''),line,...actions);card.append(art,body);return card
 }
 // The band: home, communities, create, explore.
@@ -3744,7 +3973,7 @@ function drawBand(){
  const band=$('clubs'),count=ids=>[ids.reduce((n,id)=>n+unreadIn(id),0),ids.some(pingIn)],off=state.user?myOrder().off||[]:[],every=bandOrder(allMine());
  // Unpinned: only in "My communities", and here while it is looked at.
  const list=every.filter(c=>!off.includes(c.id)||!exploring&&place===c.id),away=every.filter(c=>!list.includes(c)).flatMap(c=>c.ids);
- const now=JSON.stringify([locale,place,exploring,clubIn(joined),!!joined,list.map(c=>[c.id,c.name,c.color,c.version,...count(c.ids)]),count(away),every.length,state.mods,state.mapWaiting,state.clubsAsked,myLobbies().map(c=>[c.id,...count(c.rooms.map(r=>r.id))])]);
+ const now=JSON.stringify([directoryGame,locale,place,exploring,clubIn(joined),!!joined,list.map(c=>[c.id,c.name,c.color,c.version,...count(c.ids)]),count(away),every.length,state.mods,state.mapWaiting,state.clubsAsked,myLobbies().map(c=>[c.id,...count(c.rooms.map(r=>r.id))])]);
  if(now===bandDrawn)return;
  bandDrawn=now;const at=band.scrollLeft;band.replaceChildren();
  if(state.user&&every.length>1){const b=button('',()=>{drawer();myClubsPage()},'club-pill club-new club-all'),[n,ping]=count(away);b.title=mWords('mine');b.setAttribute('aria-label',mWords('mine'));b.append(icon('grid'));if(n)b.append(badge(n,ping));band.append(b)}
@@ -3759,11 +3988,18 @@ function drawBand(){
  const look=button('',()=>{drawer();location.hash='explore'},'club-pill club-new');look.append(icon('compass'),el('span',w('explore')));
  const shelf=button('',()=>{drawer();location.hash='creations'},'club-pill club-new');shelf.append(icon('box'),el('span',mw('title')));const news=(state.mods?.waiting||0)+(state.mods?.news||0);if(news)shelf.append(badge(news));
  look.dataset.tab='explore';shelf.dataset.tab='creations';const reel=button('',()=>{drawer();location.hash='clips'},'club-pill club-new');reel.append(icon('film'),el('span',cw('title')));reel.dataset.tab='clips';reel.hidden=!state.access.includes('clips');const lobby=button('',()=>{drawer();location.hash='lobbies'},'club-pill club-new');lobby.append(icon('volume'),el('span',lw('title')));lobby.dataset.tab='lobbies';lobby.hidden=!state.user;const den=!exploring&&myClub(place)?.brief,[lobbyNew,lobbyPing]=count(myLobbies().flatMap(c=>c.rooms.map(r=>r.id)));if(myClub(clubIn(joined))?.brief)lobby.append(icon('mic'));if(lobbyNew)lobby.append(badge(lobbyNew,lobbyPing));if(state.clubsAsked)look.append(badge(state.clubsAsked));const here=den?lobby:exploring==='lobbies'?lobby:exploring==='mods'?shelf:exploring==='clubs'?look:exploring==='clips'?reel:null;if(here){here.classList.add('active');here.setAttribute('aria-current','page')}
- const chart=button('',()=>{drawer();location.hash='map'},'club-pill club-new');chart.append(icon('map'),el('span',pw_('title')));chart.dataset.tab='map';chart.hidden=!state.user;if(exploring==='map')chart.classList.add('active');if(state.mapWaiting)chart.append(badge(state.mapWaiting));
+ const chart=button('',()=>{drawer();location.hash='map'},'club-pill club-new');chart.append(icon('map'),el('span',pw_('title')));chart.dataset.tab='map';chart.hidden=!state.user||!hasGameMap();if(exploring==='map')chart.classList.add('active');if(state.mapWaiting&&directoryGame==='gta6')chart.append(badge(state.mapWaiting));
  const play=button('',()=>{drawer();location.hash='play'},'club-pill club-new');play.append(icon('rack'),el('span',sw('title')));play.dataset.tab='play';if(exploring==='play')play.classList.add('active');
  // The pages of VIceLink stand in the header, before the account; the band keeps the communities.
- const start=button('',()=>{drawer();playDialog()},'page-tab play-tab');start.append(icon('start'),el('b',plw('play')));
+ const start=button('',()=>{drawer();if(directoryGame==='gta6')playDialog();else libraryPage(directoryGame)},'page-tab play-tab');start.append(icon('start'),el('b',plw('play')));
  for(const b of [add,look,play,shelf,chart,reel,lobby]){b.classList.replace('club-pill','page-tab');b.setAttribute('aria-label',b.querySelector('span,b').textContent)}
+ for(const b of [look,play]){b.classList.add('create-tab');b.querySelector('span').replaceWith(el('b',b.getAttribute('aria-label')))}
+ // Without a chosen game nothing of a game is offered (30/12/2026, the user); the ports are GTA VI's alone.
+ for(const b of [start,play,shelf])b.hidden=!directoryGame;reel.hidden=reel.hidden||!directoryGame;
+ let mine=$('my-ports');if(!mine){mine=button('',()=>{drawer();location.hash='ports'});mine.id='my-ports';mine.append(icon('pad'),el('span',''));$('admin').after(mine)}
+ mine.hidden=directoryGame!=='gta6';mine.title=portsName();mine.setAttribute('aria-label',portsName());mine.lastChild.textContent=portsName();mine.setAttribute('aria-pressed',String(exploring==='ports'));
+ const picker=gameSelect(directoryGame,'scope');picker.id='directoryGame';picker.onchange=()=>changeDirectory(picker.value);
+ const controls=el('div','','vl-directory'),lib=button('',()=>libraryPage());lib.append(icon('pad'),el('b',libraryTitle()));const gallery=button('',gameGallery,'vl-gallery-open');gallery.title=gameAll();gallery.setAttribute('aria-label',gameAll());if(directoryGame){const cover=new Image();setArtwork(cover,{id:'catalog-'+directoryGame,key:directoryGame,name:directoryGames[directoryGame]});cover.alt='';gallery.append(cover)}else gallery.append(icon('box'));controls.append(lib,gallery,picker);document.querySelector('.vl-directory')?.remove();$('tabs').after(controls);
  $('pages').replaceChildren(start,add,look,play,shelf,chart,reel,lobby);band.hidden=!band.children.length;band.scrollLeft=at;band.querySelector('.active')?.scrollIntoView({block:'nearest',inline:'nearest'})
 }
 // --- Pictures of the categories and channels
@@ -3782,7 +4018,7 @@ function paintPic(node,css,name='--pic',live=true){
  const box=el('span','','film'),v=filmNode('');v.removeAttribute('src');v.dataset.src=url;if(live)v.dataset.live='1';box.append(v);host.prepend(box);nearFilm.observe(v);
  if(!live){host.addEventListener('mouseenter',()=>{if(v.isConnected&&v.src)calmPlay(v)});host.addEventListener('mouseleave',()=>v.pause())}
 }
-const canPaint=key=>{const club=/^c(\d+)[-:]/.exec(key);return club?!!myClub(Number(club[1]))?.can.includes('rooms'):!!state.panel?.includes('rooms')};
+const canPaint=key=>{if(!ordinary())return false;const club=/^c(\d+)[-:]/.exec(key);return club?!!myClub(Number(club[1]))?.can.includes('rooms'):!!state.panel?.includes('rooms')};
 function setArt(node,key,first,name='--pic',live=false){const own=artUrl(key);node.classList.toggle('custom',!!own);paintPic(node,own||first,name,live)}
 function paintButton(key,title,first){
  const b=ico('','image',e=>{e.preventDefault();e.stopPropagation();artDialog(key,title,first)});b.classList.add('paint');b.title=w('picture');b.setAttribute('aria-label',w('picture')+' · '+title);return b
@@ -3801,7 +4037,7 @@ function centreShow(name,{rename,tabs,tab,go,picture,face,line,banner,logo,clear
  const wrap=el('div','','options centre'),nav=el('nav','','options-nav'),body=el('div','','options-body'),top=el('div','','centre-top'),text=el('div'),acts=el('div','','centre-acts');
  for(const [key,title] of tabs){const b=button('',()=>go(key));b.append(icon(centreIcons[key]||'gear'),el('span',w(title)));b.setAttribute('aria-pressed',String(key===tab));nav.append(b)}
  if(logo){const b=button('',logo,'centre-logo');b.title=w('changeLogo');b.setAttribute('aria-label',w('changeLogo'));b.append(face,icon('edit'));top.append(b)}else top.append(face);
- if(state.user?.role==='admin'){const site=button('',()=>adminPanel(),'admin-full');site.append(icon('gear'),el('span',words('Admin du site','Site admin','Website-Admin','Admin del sitio','Admin del sito','Админ сайта')));nav.append(site)}
+
  const title=el('b',name);text.append(title,el('small',line));top.append(text);
  // The name, changed where it stands.
  if(rename){const change=words('Changer le nom','Change the name','Namen ändern','Cambiar el nombre','Cambia il nome','Изменить название'),pen=ico(change,'edit',()=>{
@@ -3813,7 +4049,7 @@ function centreShow(name,{rename,tabs,tab,go,picture,face,line,banner,logo,clear
  const old=document.querySelector('.centre .options-body'),at=old&&old.dataset.tab===name+tab?old.scrollTop:0;body.dataset.tab=name+tab;
  show(w('centre',name),wrap);body.scrollTop=at
 }
-const runsHome=()=>!!state.user&&!state.panel?.includes('view')&&!!state.panel?.includes('rooms');
+const runsHome=()=>ordinary()&&!!state.user&&!state.panel?.includes('view')&&!!state.panel?.includes('rooms');
 // The same centre for the official community. Its channels and roles belong to the owner of the site; the staff with the
 // right "rooms" changes the pictures and the order.
 async function homeCentre(tab='look'){
@@ -3824,10 +4060,10 @@ async function homeCentre(tab='look'){
  const field=(title,...nodes)=>{const box=el('div','','account-field');box.append(el('b',title),...nodes);return box};
  const arrows=(first,last,go)=>{const up=ico(w('up'),'up',()=>go(-1)),down=ico(w('down'),'down',()=>go(1));up.disabled=first;down.disabled=last;return state.arrange?[up,down]:[]};
  const drawn=homePics(),zones=state.zones.map(name=>({name,ids:(state.groups[name]||[]).filter(id=>!state.caps[id])})),voice=Object.keys(state.caps).filter(id=>!clubIn(id));
- if(tab==='look'){page.append(el('p',w('homeLook')));if(!lead)page.append(homeCard({...state.homeCard,members:homePeople().length,online:0,joined:true},true));
-   else{const h=state.homeCard||{};page.append(clubForm({id:0,version:0,name:homeName(),about:h.about||w('homeText'),kind:h.kind||'play',color:h.color||clubTints[0],flags:h.flags||[],members:homePeople().length,online:h.online||0,public:true,iconUrl:homeLogo(),bannerUrl:(artUrl('home')||picUrl('avenue')).replace(/^url\("?|"?\)$/g,'')},t('Enregistrer'),async body=>{
+ if(tab==='look'){if(!lead)page.append(homeCard({...state.homeCard,members:homePeople().length,online:0,joined:true},true));
+   else{const h=state.homeCard||{};page.append(clubForm({id:0,game:h.game||'global',version:0,name:homeName(),about:h.about||w('homeText'),kind:h.kind||'play',color:h.color||clubTints[0],flags:h.flags||[],members:homePeople().length,online:h.online||0,public:true,iconUrl:homeLogo(),bannerUrl:(artUrl('home')||picUrl('avenue')).replace(/^url\("?|"?\)$/g,'')},t('Enregistrer'),async body=>{
      if(body.icon)await api('art',{key:'home-icon',picture:body.icon});if(body.banner)await api('art',{key:'home',picture:body.banner});
-     if(body.name!==homeName())await api('admin',{op:'homeName',name:body.name});await act({op:'homeCard',about:body.about===w('homeText')?'':body.about,kind:body.kind,color:body.color,flags:body.flags||h.flags||[]});notify(words('Enregistré','Saved','Gespeichert','Guardado','Salvato','Сохранено'))}))}
+     if(body.name!==homeName())await api('admin',{op:'homeName',name:body.name});await act({op:'homeCard',game:body.game,about:body.about===w('homeText')?'':body.about,kind:body.kind,color:body.color,flags:body.flags||h.flags||[]});notify(words('Enregistré','Saved','Gespeichert','Guardado','Salvato','Сохранено'))}))}
    if(lead)page.append(field(words('Thème','Theme','Design','Tema','Tema','Тема'),...themePart(0,()=>state.homeCard,body=>api('admin',{op:'homeTheme',...body}))))}
  if(tab==='rooms'){
    const check=(text,on)=>{const l=el('label','','toggle'),i=el('input');i.type='checkbox';i.checked=on;l.append(i,document.createTextNode(text));return l};
@@ -3889,7 +4125,7 @@ function artDialog(key,title,first){
  const choose=button('',()=>bigPicker(async file=>{let pic;try{pic=await shrink(file,1400,500,()=>true)}catch(e){return badBig(e)}await send(pic.data)}),'primary');choose.append(icon('image'),w('choosePic'));line.append(choose);
  if(state.art?.[key]){const back=button('',()=>send(null));back.textContent=w('firstPic');line.append(back)}
  page.append(view,line,el('p',w(bigOk()?'picNote':'picSmall')));
- if(club||state.user?.role==='admin'){const edit=button('',()=>club?clubManage(club,'rooms'):homeCentre('rooms'));edit.textContent=w('editRooms');page.append(edit)}
+ if(ordinary()&&(club||adminMode())){const edit=button('',()=>club?clubManage(club,'rooms'):homeCentre('rooms'));edit.textContent=w('editRooms');page.append(edit)}
  show(w('picture'),page)
 }
 // A category: its picture, its channels, and the button that changes the picture.
@@ -4068,7 +4304,7 @@ function explorePage(){
    sort.append(new Option(w('popular'),'popular'),new Option(w('recent'),'new'));sort.value=wanted.sort;sort.setAttribute('aria-label',w('popular'));sort.onchange=()=>{wanted.sort=sort.value;exploreList()};
    const lands=el('select');lands.id='clubLands';lands.hidden=true;lands.setAttribute('aria-label',flw('title'));lands.onchange=()=>{wanted.flag=lands.value;exploreList()};
    bar.append(find,sort,lands,kinds);
-   if(state.user?.role==='admin'){const l=el('label','','toggle'),box=el('input');box.type='checkbox';box.checked=wanted.all;box.onchange=()=>{wanted.all=box.checked;exploreList()};l.append(box,document.createTextNode(w('everything')));bar.append(l)}
+   if(adminMode()){const l=el('label','','toggle'),box=el('input');box.type='checkbox';box.checked=wanted.all;box.onchange=()=>{wanted.all=box.checked;exploreList()};l.append(box,document.createTextNode(w('everything')));bar.append(l)}
    const grid=el('div','','club-grid');grid.id='clubGrid';page.replaceChildren(hero,bar,grid)
  }
  page.prepend(voiceBar);exploreList();rooms()
@@ -4093,9 +4329,10 @@ async function homeSet(on){
 }
 let shelfPics=new Set;   // the drawings already on the page
 async function exploreList(next=false){
+ if(!adminMode())wanted.all=false;
  const grid=$('clubGrid'),serial=++exploreSerial;if(!grid)return;
  wanted.from=next?wanted.from+24:0;
- const {list,more,home,flags}=await listOf(grid,exploreList,api('clubs?'+new URLSearchParams({q:wanted.q,kind:wanted.kind,...(wanted.flag?{flag:wanted.flag}:{}),sort:wanted.sort,from:wanted.from,...(wanted.all?{all:1}:{})})));
+ const {list,more,home,flags}=await listOf(grid,exploreList,api('clubs?'+new URLSearchParams({game:directoryGame,q:wanted.q,kind:wanted.kind,...(wanted.flag?{flag:wanted.flag}:{}),sort:wanted.sort,from:wanted.from,...(wanted.all?{all:1}:{})})));
  if(serial!==exploreSerial||exploring!=='clubs')return;
  const lands=$('clubLands');if(flags&&lands){const have=new Set([...flags,...(wanted.flag?[wanted.flag]:[])]);lands.replaceChildren(new Option(flw('every'),''),...flagsSorted(have).map(x=>new Option(flagName(x),x)));lands.value=wanted.flag||'';lands.hidden=!have.size}
  grid.querySelector('.club-more')?.remove();if(!next){grid.replaceChildren();shelfPics=new Set(['marina','avenue'])}
@@ -4105,7 +4342,7 @@ async function exploreList(next=false){
    if(!c.banner&&!c.drawing)c.drawing=freePicture(c.id*7,shelfPics);
    const mine=myClub(c.id),b=button('',()=>mine?openClub(mine):enterClub({id:c.id}),mine?'club-open':'primary');b.textContent=w(mine?'open':'join');
    const extra=[];
-   if(mine&&clubTabs(mine).length){const m=button('',()=>clubManage(mine.id),'club-open');m.append(icon('gear'),el('span',w('manage')));extra.push(m)}
+   if(adminMode()||(!siteOwner()&&mine&&clubTabs(mine).length)){const m=button('',()=>clubManage(c.id),'club-open');m.append(icon('gear'),el('span',w('manage')));extra.push(m)}
    if(wanted.all){
      const line=el('div','','club-owner');line.append(el('small',w('owner')+' : '+c.owner));
      for(const r of c.reports)line.append(el('small','⚠ '+r.name+' : '+r.reason,'club-report'));
@@ -4113,7 +4350,7 @@ async function exploreList(next=false){
      line.append(off);if(c.archived){line.prepend(el('small',words('Archivée','Archived','Archiviert','Archivada','Archiviata','В архиве')+(c.asked?' · '+words('réactivation demandée','reopening requested','Reaktivierung angefragt','reactivación pedida','riattivazione chiesta','просят открыть'):''),'club-report'));line.append(button(words('Réactiver','Reopen','Reaktivieren','Reactivar','Riattiva','Открыть снова'),async()=>{await api('club',{op:'wake',id:c.id});state=await api('state');exploreList()},'primary'))}extra.push(line)
    }
    // Its founder and the owner of the site delete it from here.
-   if(mine?.role==='owner'||state.user?.role==='admin')extra.push(dropButton(c));
+   
    grid.append(clubCard(c,[...(wanted.all&&!mine&&!c.public?[]:[b]),...extra]))
  }
  if(!grid.children.length)grid.append(el('p',w('none'),'club-empty'));
@@ -4163,26 +4400,179 @@ const plw=k=>({play:words('Jouer','Play','Spielen','Jugar','Gioca','Играть
  looks:words('Je cherche les autres portages sur ce PC…','Looking for the other ports on this PC…','Suche nach anderen Ports auf diesem PC…','Buscando los otros ports en este PC…','Cerco gli altri port su questo PC…','Ищу другие порты на этом ПК…'),missing:words('Ton portage n’est pas là ? Choisis son .exe.','Is yours missing? Choose its .exe.','Fehlt deiner? Wähle seine .exe.','¿Falta el tuyo? Elige su .exe.','Manca il tuo? Scegli il suo .exe.','Нет твоего? Выбери его .exe.'),
  get:words('Télécharger un portage','Download a port','Port herunterladen','Descargar un port','Scarica un port','Скачать порт'),servers:words('Voir les serveurs','See the servers','Server ansehen','Ver los servidores','Vedi i server','Смотреть серверы'),
  app:words('L’application Windows lance le jeu et reconnaît tes portages.','The Windows app starts the game and recognizes your ports.','Die Windows-App startet das Spiel und erkennt deine Ports.','La app de Windows abre el juego y reconoce tus ports.','L’app per Windows avvia il gioco e riconosce i tuoi port.','Приложение для Windows запускает игру и находит твои порты.'),
- over:words('Pendant le jeu, Alt + 6 ouvre VIceLink par-dessus.','During the game, Alt + 6 opens VIceLink over it.','Im Spiel öffnet Alt + 6 VIceLink darüber.','Durante el juego, Alt + 6 abre VIceLink encima.','Durante il gioco, Alt + 6 apre VIceLink sopra.','Во время игры Alt + 6 открывает VIceLink поверх.')}[k]);
+ over:words('Pendant le jeu, Alt + V ouvre VIceLink par-dessus.','During the game, Alt + V opens VIceLink over it.','Im Spiel öffnet Alt + V VIceLink darüber.','Durante el juego, Alt + V abre VIceLink encima.','Durante il gioco, Alt + V apre VIceLink sopra.','Во время игры Alt + V открывает VIceLink поверх.')}[k]);
+const libraryTitle=()=>words('Ma bibliothèque','My library','Meine Bibliothek','Mi biblioteca','La mia libreria','Моя библиотека');
+function overlayHint(){
+ const note=words('Overlay VIceLink pour Windows · Joue en mode sans bordure et choisis ta touche dans Options → Raccourcis. Pour VI-Engine, utilise la touche du lanceur.','Open the Windows app overlay in game. Choose a key in Options → Shortcuts. Use borderless mode instead of exclusive fullscreen.','Overlay im Spiel mit der Windows-App. Taste unter Optionen → Tastenkürzel. Randlosen Modus verwenden.','Overlay en el juego con la app de Windows. Elige la tecla en Opciones → Atajos. Usa el modo sin bordes.','Overlay in gioco con l’app Windows. Scegli il tasto in Opzioni → Scorciatoie. Usa la modalità senza bordi.','Оверлей в игре через приложение Windows. Выберите клавишу в настройках. Используйте режим без рамки.');
+ return note+' · '+keyText(keys.overlay)
+}
+function gameNews(box,game){
+ const section=el('section','','vl-updates'),rail=el('div','','vl-headlines');
+ section.append(el('h3',game?.name||game?.key?(game.name||directoryGames[game.key])+' · '+words('Actualités','News','News','Noticias','Notizie','Новости'):words('Actualités des jeux','Game news','Spielenews','Noticias de juegos','Notizie sui giochi','Новости игр')),rail);box.prepend(section);rail.append(loading());
+ const wrap=el('div','','vl-news-wrap');
+ const arrow=dir=>{
+   const b=button('',()=>rail.scrollBy({left:dir*(rail.firstElementChild.offsetWidth+12),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}),'vl-news-arrow');
+   b.textContent=dir<0?'‹':'›';b.setAttribute('aria-label',dir<0?words('Précédent','Previous','Zurück','Anterior','Precedente','Назад'):words('Suivant','Next','Weiter','Siguiente','Successivo','Далее'));return b
+ };
+ const prev=arrow(-1),next=arrow(1);
+ section.append(wrap);wrap.append(prev,rail,next);
+ const update=()=>{const max=rail.scrollWidth-rail.clientWidth;prev.disabled=rail.scrollLeft<2;next.disabled=rail.scrollLeft>=max-2;wrap.classList.toggle('fits',max<2)};
+ rail.onscroll=update;
+ const resize=new ResizeObserver(()=>{if(!rail.isConnected)resize.disconnect();else update()});resize.observe(rail);
+ fetch('/api/game-news').then(r=>r.json()).then(items=>{
+   if(!Array.isArray(items)||!items.length)return section.remove();
+   rail.replaceChildren();
+   const names={dota:'Dota 2',apex:'Apex Legends',helldivers:'Helldivers 2'};
+   const seen=new Set();
+   for(const n of items.sort((a,b)=>Number(b.key===directoryGame)-Number(a.key===directoryGame))){
+     if(game?!(game.key===n.key||game.steam&&String(n.id)===String(game.steam)):seen.has(n.key))continue;
+     if(!/^https:\/\//.test(n.href))continue;seen.add(n.key);
+     const story=link('',n.href),img=new Image(),label=directoryGames[n.key]||names[n.key];
+     img.alt='';img.loading='lazy';img.onerror=()=>img.remove();img.src=gameCovers[n.key]||({dota:'/vl-news-dota.jpeg',apex:'/vl-news-apex.jpeg',helldivers:'/vl-news-helldivers.jpeg'})[n.key];
+     story.target='_blank';story.rel='noopener noreferrer';story.append(img,el('small',label+' · '+new Date(n.date).toLocaleDateString(locale)),el('b',n.title));rail.append(story)
+   }
+   if(!rail.children.length)section.remove();else requestAnimationFrame(update);
+ }).catch(()=>section.remove())
+}
+let libraryResult=()=>{},libraryAgain=()=>{};
+function libraryPage(tag='',render=false){
+ const hash='#library'+(tag?'/'+tag:'');
+ if(!render&&location.hash!==hash){location.hash=hash;return}
+ openShelf('library');
+ const page=$('explore'),head=el('div','','vl-lib-head');
+ page.dataset.drawn='library';page.scrollTop=0;
+ const title=directoryGames[tag]||libraryTitle(),box=el('div','','vl-library'),hint=el('p',overlayHint());
+ head.append(el('h1',title));box.append(head);page.replaceChildren(voiceBar,box);rooms();
+ if(!appSince(1,4,33)){
+   const a=link(words('Installer VIceLink pour Windows','Install VIceLink for Windows','VIceLink für Windows installieren','Instalar VIceLink para Windows','Installa VIceLink per Windows','Установить VIceLink для Windows'),'/Vimp/Download/VIceLink-Setup.exe','primary');
+   if(tag){const img=new Image();img.className='vl-install-cover';setArtwork(img,{id:'catalog-'+tag,key:tag,name:title});img.alt=title;box.append(img)}box.append(el('p',words('Installe l’application pour retrouver tes jeux Steam, GOG et Epic Games installés sur ce PC et les lancer ici.','Install the app to find and launch Steam, GOG and Epic Games titles installed on this PC.','Installiere die App für deine installierten Steam-, GOG- und Epic-Spiele.','Instala la app para abrir tus juegos de Steam, GOG y Epic instalados.','Installa l’app per avviare i giochi Steam, GOG ed Epic installati.','Установите приложение для запуска локальных игр Steam, GOG и Epic.')),a,hint);gameNews(box,tag?{key:tag}:null);box.prepend(head);return
+ }
+ const search=el('input'),grid=el('div','','vl-games'),filter=el('select'),launch=id=>desktopApp.postMessage('LIBPLAY\t'+id);
+ search.type='search';search.placeholder=words('Rechercher un jeu','Search games','Spiel suchen','Buscar un juego','Cerca un gioco','Найти игру');filter.add(new Option(sw('all'),''));for(const store of ['Steam','GOG','Epic Games','Xbox','PC'])filter.add(new Option(store,store));
+ const tools=el('div','','vl-tools'),stores=el('div','','vl-stores');
+ for(const opt of filter.options){
+   const b=button('',()=>{filter.value=opt.value;for(const x of stores.children)x.setAttribute('aria-pressed',String(x===b));filter.onchange?.()});
+   b.textContent=opt.text;b.setAttribute('aria-pressed',String(opt.selected));stores.append(b)
+ }
+ tools.append(search,stores);
+ const chooser=gameSelect(tag||directoryGame||'minecraft');chooser.querySelector('[value=gta6]').remove();if(!chooser.value||chooser.value==='__search')chooser.value='minecraft';
+ const choose=button(rw('pick'),()=>{auto=false;desktopApp.postMessage('LIBPICK\t'+chooser.value)});
+ const foot=el('div','','vl-tools');if(!tag)foot.append(chooser);foot.append(choose,hint);
+ const add=button('',()=>{foot.hidden=!foot.hidden;add.setAttribute('aria-expanded',String(!foot.hidden))});
+ add.append(icon('plus'),el('span',words('Ajouter un jeu','Add a game','Spiel hinzufügen','Añadir juego','Aggiungi gioco','Добавить игру')));
+ foot.hidden=true;add.setAttribute('aria-expanded','false');head.append(add);
+ const overview=el('div','','vl-lib-home'),detail=el('div','','vl-detail');detail.hidden=true;
+ let auto=!!tag;
+ grid.append(loading());overview.append(...(tag?[]:[tools]),grid);box.append(foot,overview,detail);if(!tag)gameNews(overview);
+ function inspect(g){
+   const scroll=page.scrollTop,steam=gameSteam(g),q=encodeURIComponent(g.name);
+   const back=button('',()=>{detail.hidden=true;overview.hidden=false;page.scrollTop=scroll});
+   back.textContent='← '+libraryTitle();
+   const banner=el('div','','vl-lib-feature'),info=el('div'),actions=el('div','','vl-tools');
+   const url=g.key==='minecraft'?'https://www.minecraft.net/':g.store==='GOG'?'https://www.gog.com/en/games?query='+q:g.store==='Epic Games'?'https://store.epicgames.com/browse?q='+q:g.store==='Xbox'?'https://www.xbox.com/search?q='+q:steam?'https://store.steampowered.com/app/'+steam+'/':'https://store.steampowered.com/search/?term='+q;
+   const store=link(words('Magasin','Store','Shop','Tienda','Negozio','Магазин'),url,'soft');
+   const news=link(words('Toutes les actualités','All news','Alle News','Noticias','Notizie','Новости'),steam?'https://store.steampowered.com/news/app/'+steam:g.key==='minecraft'?'https://www.minecraft.net/en-us/articles':'https://news.google.com/search?q='+q,'soft');
+   for(const a of [store,news]){a.target='_blank';a.rel='noopener noreferrer'}
+   actions.append(button(plw('play'),()=>launch(g.id),'primary'),store,news);
+   info.append(el('small',g.store),el('h2',g.name),actions);
+   banner.append(gameJacket(g),info);const stories=el('div');
+   detail.replaceChildren(back,banner,stories);overview.hidden=true;detail.hidden=false;page.scrollTop=0;gameNews(stories,{...g,steam})
+ }
+ libraryResult=rows=>{
+   if(!box.isConnected||exploring!=='library')return;
+   const games=rows.map(row=>row.split('|')).map(([id,store,name,key])=>({id,store,name:id.startsWith('custom-')&&directoryGames[key]||name,key:key||id.startsWith('steam-')&&bySteam.get(id.slice(6))||gameKeys.get(titleKey(name))})).filter(g=>!tag||g.key===tag).sort((a,b)=>a.name.localeCompare(b.name));
+   if(auto&&games.length===1){auto=false;launch(games[0].id)}
+   function draw(){
+     grid.replaceChildren();
+     // VI-Engine, when this PC has it.
+     if(runnerApp()&&runners.list.some(r=>r.id==='viengine')&&(!tag||tag==='gta6')&&(!filter.value||filter.value==='PC')&&('vi-engine '+directoryGames.gta6).toLowerCase().includes(search.value.trim().toLowerCase())){
+       const card=el('div','','vl-game-row'),text=el('div'),jacket=gameJacket({id:'viengine',key:'gta6',name:directoryGames.gta6}),run=()=>{desktopApp.postMessage('RUNNER\tuse\tviengine');desktopApp.postMessage('RUNNER\tplay')};
+       jacket.onclick=run;text.append(el('b',directoryGames.gta6),el('small','VI-Engine'));card.append(jacket,text,button(plw('play'),run,'primary'));grid.append(card)
+     }
+     for(const g of games){
+       if(filter.value&&filter.value!==g.store||!g.name.toLowerCase().includes(search.value.trim().toLowerCase()))continue;
+       const card=el('div','','vl-game-row'),text=el('div');text.append(el('b',g.name),el('small',g.store));
+       const jacket=gameJacket(g);jacket.onclick=()=>inspect(g);jacket.title=g.name;jacket.setAttribute('aria-label',g.name);
+       text.onclick=()=>inspect(g);card.append(jacket,text,button(plw('play'),()=>launch(g.id),'primary'));grid.append(card)
+     }
+     if(tag&&!grid.children.length){foot.hidden=false;add.setAttribute('aria-expanded','true')}
+     if(!grid.children.length)grid.append(el('p',tag?words('Jeu introuvable. Choisis son fichier .exe.','Game not found. Choose its .exe file.','Spiel nicht gefunden. Wähle die EXE.','Elige el archivo .exe del juego.','Scegli il file .exe del gioco.','Выберите файл .exe игры.'):t('Aucun résultat')))
+   }
+   search.oninput=filter.onchange=draw;libraryAgain=draw;draw()
+ };
+ if(runnerApp())desktopApp.postMessage('RUNNERS');
+ desktopApp.postMessage('LIBRARY')
+}
 function playDialog(){
- const box=el('div','','play-box linked-box');
- const ports=()=>{$('modal').close();serverPick.app='#ports';if(exploring==='play'){$('serverApps')?.replaceChildren();serversDraw()}else location.hash='play'};
+ if(directoryGame!=='gta6')return libraryPage(directoryGame);
+ const box=el('div','','play-box linked-box'),app=runnerApp();
+ let available=portRows;
  box.draw=()=>{
    box.replaceChildren();
-   if(!runnerApp()){const get=link(rw('get'),'/Vimp/Download/VIceLink-Setup.exe','primary'),more=button('',ports);more.append(icon('download'),el('span',plw('get')));return box.append(el('p',plw('app')),get,more)}
-   if(!runners.told)return box.append(loading());
-   const row=(r,own)=>{const line=el('div','','linked-row'+(own?' play-own':'')),text=el('span');text.append(el('b',own?'VI-Engine':runnerName(r)),el('small',own?plw('solo'):r.file));line.append(icon('pad'),text);
-     if(own&&engineMissing()){const get=link(sw('getIt'),'https://vimp.fr/','primary');get.prepend(icon('download'));line.append(get)}
-     else line.append(button(plw('play'),()=>{desktopApp.postMessage('RUNNER\tuse\t'+r.id);desktopApp.postMessage('RUNNER\tplay');$('modal').close()},'primary'));return line};
-   box.append(row({id:'viengine'},true));const others=runners.list.filter(r=>r.id!=='viengine');for(const r of others)box.append(row(r));
-   if(runners.looking)box.append(el('p',plw('looks'),'hint'));
-   const acts=el('div','','linked-tools'),pick=button(rw('pick'),()=>desktopApp.postMessage('RUNNER\tpick')),get=button(plw('get'),ports);acts.append(pick,get);box.append(el('p',plw('missing'),'hint'),acts);
-   if(appSince(1,4,27)&&others.length)box.append(el('p',plw('over'),'hint'))
+   const installed=new Set();
+   function row(title,subtitle,action,own=false){
+     const line=el('div','','linked-row'+(own?' play-own':'')),text=el('span'),name=el('b',title);
+     if(own)name.append(el('span',words('Recommandé','Recommended','Empfohlen','Recomendado','Consigliato','Рекомендуется'),'vl-recommended'));
+     text.append(name,el('small',subtitle));line.append(icon('pad'),text,action);box.append(line);
+     installed.add(titleKey(title))
+   }
+   function play(id){return button(plw('play'),()=>{desktopApp.postMessage('RUNNER\tuse\t'+id);desktopApp.postMessage('RUNNER\tplay');$('modal').close()},'primary')}
+   const own=!app?link(rw('get'),'/Vimp/Download/VIceLink-Setup.exe','primary'):!runners.told?loading():engineMissing()?link(sw('getIt'),'https://vimp.fr/','primary'):play('viengine');
+   row('VI-Engine',plw('solo'),own,true);
+   if(app)for(const r of runners.list)if(r.id!=='viengine')row(runnerName(r),r.file,play(r.id));
+   if(!app)box.append(el('p',plw('app'),'hint'));
+   if(app&&runners.looking)box.append(el('p',plw('looks'),'hint'));
+   if(app)box.append(button(rw('pick'),()=>desktopApp.postMessage('RUNNER\tpick'),'vl-pick-runner'));
+   if(!available)box.append(loading());
+   else if(!available.length)box.append(el('small',pw('off')));
+   else for(const p of available){
+     if(p.multi||installed.has(titleKey(p.name)))continue;
+     const get=portGet(p,'');get.textContent=p.files?.length===1?sw('getIt'):pw('page');
+     row(p.name,[p.version,p.cards].filter(Boolean).join(' · '),get)
+   }
  };
- if(runnerApp()){desktopApp.postMessage('RUNNERS');if(appSince(1,4,27)){runners.looking=true;desktopApp.postMessage('RUNNER\tfind')}}
- show(plw('with'),box);box.draw()
+ if(app){desktopApp.postMessage('RUNNERS');if(appSince(1,4,27)){runners.looking=true;desktopApp.postMessage('RUNNER\tfind')}}
+ show(directoryGames.gta6+' · '+plw('with'),box);box.draw();
+ if(!available)portsList().catch(()=>[]).then(list=>{available=list;if(box.isConnected)box.draw()})
+}
+const portsName=()=>words('Mes portages','My ports','Meine Ports','Mis ports','I miei port','Мои порты');
+// The programs that run the game: the one chosen, those on this PC and those to install (30/12/2026, the user).
+let portWanted=null;
+// What is installed is asked again at the click: VI-Engine may have come since the page was drawn.
+const runnerFor=s=>s.app?runners.list.some(x=>x.id==={'VI:MP':'vimp',SixMP:'sixmp',SixM:'sixm'}[s.app]):!engineMissing();
+const askRunners=()=>!runnerApp()?Promise.resolve():new Promise(done=>{const end=()=>{clearTimeout(late);runners.asked=null;done()},late=setTimeout(end,1500);runners.asked=end;desktopApp.postMessage('RUNNERS')});
+function portsFor(s){portWanted=s;if(directoryGame!=='gta6'){directoryGame='gta6';keep('vl-directory-game','gta6')}if(location.hash==='#ports')portsPage();else location.hash='ports'}
+function portsPage(){
+ if(directoryGame!=='gta6'){location.hash='explore';return}
+ openShelf('ports');const page=$('explore'),hero=el('div','','club-hero'),said=el('div'),body=el('div','','port-page');page.dataset.drawn='ports '+locale;page.scrollTop=0;
+ said.append(el('h1',portsName()),el('p',words('Choisis le logiciel qui lance GTA VI, installe-en un autre ou mets-le à jour.','Choose the program that starts GTA VI, install another one or update it.','Wähle das Programm, das GTA VI startet, installiere ein anderes oder aktualisiere es.','Elige el programa que abre GTA VI, instala otro o actualízalo.','Scegli il programma che avvia GTA VI, installane un altro o aggiornalo.','Выбери программу для запуска GTA VI, установи другую или обнови.')));
+ hero.append(said);
+ const want=portWanted;portWanted=null;
+ if(want){
+   const name=want.app||'VI-Engine',box=el('section','','port-need'),again=want.join||!want.app&&want.address;
+   box.draw=()=>{
+   const there=runnerApp()&&runnersTold()&&runnerFor(want),enter=()=>{if(want.join)location.href=want.join;else joinServer(want.address)};box.replaceChildren();
+   box.append(el('b',words('Pour rejoindre ','To join ','Um beizutreten: ','Para entrar en ','Per entrare in ','Чтобы войти на ')+want.name),there?'':el('p',words('Il te faut '+name+'. Installe-le ci-dessous, puis reviens rejoindre le serveur.','You need '+name+'. Install it below, then come back to join.','Du brauchst '+name+'. Installiere es unten und komm dann zurück.','Necesitas '+name+'. Instálalo abajo y vuelve para entrar.','Ti serve '+name+'. Installalo qui sotto, poi torna a entrare.','Нужен '+name+'. Установи его ниже и вернись.')));
+   if(there)box.append(button(w('join'),enter,'primary'));
+   else if(again)box.append(button(words('Déjà installé : rejoindre','Already installed: join','Schon installiert: beitreten','Ya instalado: entrar','Già installato: entra','Уже установлен: войти'),enter));
+   };box.draw();
+   body.append(box)
+ }
+ modulesList(body,want?.app);runnerOptions(body);page.replaceChildren(hero,body);page.prepend(voiceBar);rooms()
+}
+// The multiplayer programs of GTA VI: each opens its own servers.
+function modulesList(page,first=''){
+ const box=el('section','','port-more'),grid=el('div','','server-grid');page.append(box);
+ Promise.all([portsList().catch(()=>[]),otherData.projects.length?otherData:fetch('/api/other-servers').then(r=>r.ok?r.json():otherData).catch(()=>otherData)]).then(([rows,others])=>{
+   const cards=rows.filter(p=>p.multi).map(p=>[p.name,portCard(p)]);
+   for(const p of others.projects)if(!cards.some(x=>x[0]===p.app)){const card=el('article','','server-card small port-card'),head=el('div','','server-head'),foot=el('div','','server-foot'),a=link(sw('getIt'),p.release||p.site,'primary');a.target='_blank';a.rel='noopener noreferrer nofollow';a.classList.add('server-site');head.append(el('b',p.app));foot.append(a);card.append(head,foot);cards.push([p.app,card])}
+   if(!cards.length)return box.remove();
+   cards.sort((a,b)=>Number(b[0]===first)-Number(a[0]===first));for(const [name,card] of cards)if(name===first)card.classList.add('chosen');
+   grid.append(...cards.map(x=>x[1]));box.append(el('h3',words('Modules multijoueur','Multiplayer modules','Mehrspieler-Module','Módulos multijugador','Moduli multigiocatore','Модули для сетевой игры')),el('p',words('Chaque module ouvre ses propres serveurs. VI-Engine ouvre les serveurs VIceLink.','Each module opens its own servers. VI-Engine opens the VIceLink servers.','Jedes Modul öffnet seine eigenen Server. VI-Engine öffnet die VIceLink-Server.','Cada módulo abre sus propios servidores. VI-Engine abre los de VIceLink.','Ogni modulo apre i propri server. VI-Engine apre quelli di VIceLink.','Каждый модуль открывает свои серверы. VI-Engine открывает серверы VIceLink.'),'hint'),grid)
+ })
 }
 function runnerOptions(page){
+ if(directoryGame!=='gta6')return;
  const box=el('div','','linked-box');box.dataset.runners='1';page.append(box);
  box.draw=()=>{
    box.replaceChildren(el('p',rw('text'),'hint'));
@@ -4222,8 +4612,10 @@ async function shrink(file,width,height,heavy,whole=false){
  return {data:await readPicture(new File([blob],'x',{type:blob.type}),2),url:URL.createObjectURL(blob)}
 }
 const clubTints=['#ff3d9a','#2de2ff','#a56bff','#ff8a4c','#ffd166','#5ff0ac','#5b8cff','#ff5d6c'];
+// A new community is named after who makes it, until they write another name.
+function clubFirstName(){const who=state.user?.name||'',v=/^[aeiouyàâéèêëîïôûh]/i.test(who);return who?words('Communauté '+(v?'d’':'de ')+who,who+'’s community','Community von '+who,'Comunidad de '+who,'Community di '+who,'Сообщество '+who).slice(0,40):''}
 function clubForm(c,submit,send){
- const f={name:c?.name||'',about:c?.about||'',kind:c?.kind||'play',public:c?c.public:true,flags:[...c?.flags||[]],adult:!!c?.adult,color:c?.color||clubTints[0]},pic={};
+ const f={game:c?(c.game||'global'):(directoryGame||'global'),name:c?.name||(c?'':clubFirstName()),about:c?.about||'',kind:c?.kind||'play',public:c?c.public:true,flags:[...c?.flags||[]],adult:!!c?.adult,color:c?.color||clubTints[0]},pic={};
  const page=el('form','','club-form'),left=el('div','','club-fields'),right=el('div','','club-side');
  const field=(title,...nodes)=>{const box=el('div','','account-field');box.append(el('b',title),...nodes);return box};
  const paintCard=()=>{const old=right.querySelector('.club-card'),card=clubCard({id:c?.id||0,version:c?.version||0,members:c?.members||1,online:c?.online||1,...f,icon:pic.icon===null?false:c?.icon,banner:pic.banner===null?false:c?.banner,iconUrl:pic.icon?.url||c?.iconUrl,bannerUrl:pic.banner?.url||c?.bannerUrl});old?old.replaceWith(card):right.append(card)};
@@ -4243,11 +4635,11 @@ function clubForm(c,submit,send){
    more.onchange=()=>{if(more.value){f.flags=[...f.flags,more.value];drawFlags();paintCard()}};
    flagBox.replaceChildren(...f.flags.map(x=>{const b=button('',()=>{f.flags=f.flags.filter(y=>y!==x);drawFlags();paintCard()});b.title=w('clear');b.append(clubFlag(x),el('span',flagName(x)),icon('remove'));return b}),more)
  };drawFlags();
- left.append(field(w('name'),name),field(w('about'),about),field(w('kind'),kinds),field(flw('title'),flagBox,el('small',flw('hint'))),...(!c||c.role==='owner'?[field(w('who'),doors),toggleLine(ageWords('mark'),f.adult,on=>{f.adult=on;paintCard()},ageWords('markText'))]:[]),field(w('pictures'),pictures),field(w('colour'),colours));
- const go=el('button',submit,'primary');go.type='submit';right.append(el('b',w('preview')));paintCard();if(!c)right.append(el('p',w('starts'),'club-note'),el('p',words('Si aucun membre ne se connecte pendant 6 mois, la communauté est archivée : il faudra nous demander de la réactiver.','If no member signs in for 6 months, the community is archived: you will have to ask us to reopen it.','Wenn sich 6 Monate lang kein Mitglied anmeldet, wird die Community archiviert: Dann musst du uns um die Reaktivierung bitten.','Si ningún miembro se conecta en 6 meses, la comunidad se archiva: tendrás que pedirnos que la reactivemos.','Se nessun membro si collega per 6 mesi, la community viene archiviata: dovrai chiederci di riattivarla.','Если 6 месяцев никто из участников не заходит, сообщество уходит в архив: нужно будет попросить нас открыть его снова.'),'club-note'));right.append(go);
- page.append(left,right);
+ left.append(field(w('name'),name),field(w('about'),about),field(words('Catégorie','Category','Kategorie','Categoría','Categoria','Категория'),kinds),field(flw('title'),flagBox,el('small',flw('hint'))),...(!c||c.role==='owner'?[field(w('who'),doors),toggleLine(ageWords('mark'),f.adult,on=>{f.adult=on;paintCard()},ageWords('markText'))]:[]));
+ const go=el('button',submit,'primary');go.type='submit';right.append(el('b',w('preview')));paintCard();if(!c)right.append(el('p',w('starts'),'club-note'),el('p',words('Si aucun membre ne se connecte pendant 6 mois, la communauté est archivée : il faudra nous demander de la réactiver.','If no member signs in for 6 months, the community is archived: you will have to ask us to reopen it.','Wenn sich 6 Monate lang kein Mitglied anmeldet, wird die Community archiviert: Dann musst du uns um die Reaktivierung bitten.','Si ningún miembro se conecta en 6 meses, la comunidad se archiva: tendrás que pedirnos que la reactivemos.','Se nessun membro si collega per 6 mesi, la community viene archiviata: dovrai chiederci di riattivarla.','Если 6 месяцев никто из участников не заходит, сообщество уходит в архив: нужно будет попросить нас открыть его снова.'),'club-note'));right.append(field(w('pictures'),pictures),field(w('colour'),colours),go);
+ const game=gameSelect(f.game,'club');game.onchange=()=>{f.game=game.value;paintCard()};page.classList.add('vl-appearance');kinds.classList.add('vl-categories');left.children[1].after(field(gameTitle(),game,el('small',words('Tu peux changer de jeu à tout moment ici. Les membres et les salons restent en place.','Change the game here at any time. Members and channels stay in place.','Spiel jederzeit hier ändern. Mitglieder und Kanäle bleiben erhalten.','Cambia el juego aquí cuando quieras. Se conservan miembros y canales.','Cambia gioco qui quando vuoi. Membri e canali restano invariati.','Игру можно сменить здесь в любой момент. Участники и каналы сохранятся.'))));page.append(left,right);
  page.onsubmit=async e=>{
-   e.preventDefault();go.disabled=true;const body={name:f.name.trim(),about:f.about.trim(),kind:f.kind,color:f.color};if(String(f.flags)!==String(c?.flags||[]))body.flags=f.flags;
+   e.preventDefault();go.disabled=true;const body={game:game.value,name:f.name.trim(),about:f.about.trim(),kind:f.kind,color:f.color};if(String(f.flags)!==String(c?.flags||[]))body.flags=f.flags;
    if(!c||c.role==='owner'){body.public=f.public;if(f.adult!==!!c?.adult)body.adult=f.adult}
    for(const key of ['icon','banner'])if(pic[key]!==undefined)body[key]=pic[key]?.data??null;
    try{await send(body)}catch(err){if(err.status===451)return ageGate(()=>send(body));notify(!c&&err.status===409?w('tooMany'):err.message)}finally{go.disabled=false}
@@ -4344,7 +4736,7 @@ function eventsPage(id,edit){
  if(!c.events?.length)page.append(el('p',ew('none'),'club-empty'));show(ew('title')+' · '+c.name,page)
 }
 // Each tab appears for the people who have the right to use it.
-const clubTabs=c=>c.brief?[['look','tabLook',c.can.includes('look')]].filter(x=>x[2]):[['look','tabLook',c.can.includes('look')],['smiles','tabSmiles',c.can.includes('look')],['rooms','tabRooms',c.can.includes('rooms')],['roles','tabRoles',c.role==='owner'],['people','tabPeople',c.role==='owner'||c.can.includes('moderate')],['invites','tabInvites',c.can.includes('invite')]].filter(x=>x[2]);
+const clubTabs=c=>!ordinary()?[]:c.brief?[['look','tabLook',c.can.includes('look')]].filter(x=>x[2]):[['look','tabLook',c.can.includes('look')],['smiles','tabSmiles',c.can.includes('look')],['rooms','tabRooms',c.can.includes('rooms')],['roles','tabRoles',c.role==='owner'],['people','tabPeople',c.role==='owner'||c.can.includes('moderate')],['invites','tabInvites',c.can.includes('invite')]].filter(x=>x[2]);
 // What each role may do in a channel. Every line starts as "Everyone".
 const permWords={write:['Écrire','Send messages','Schreiben','Escribir','Scrivere','Писать'],topic:['Créer des sujets','Create topics','Themen erstellen','Crear temas','Creare argomenti','Создавать темы'],media:['Images, vidéos, GIF et stickers','Pictures, videos, GIFs and stickers','Bilder, Videos, GIFs und Sticker','Imágenes, vídeos, GIF y stickers','Immagini, video, GIF e sticker','Картинки, видео, GIF и стикеры'],links:['Envoyer des liens','Send links','Links senden','Enviar enlaces','Inviare link','Отправлять ссылки'],react:['Réagir','React','Reagieren','Reaccionar','Reagire','Ставить реакции'],
  enter:['Entrer dans le vocal','Join the voice room','Sprachraum betreten','Entrar en la sala de voz','Entrare nella stanza vocale','Входить в голосовую'],speak:['Parler','Speak','Sprechen','Hablar','Parlare','Говорить'],share:['Partager son écran','Share their screen','Bildschirm teilen','Compartir pantalla','Condividere lo schermo','Показывать экран']};
@@ -4411,9 +4803,12 @@ function roomEditor(c,r,save,back){
  return subPage(r?r.name:w('addRoom'),back,f)
 }
 async function clubManage(id,tab,open){
- const c=myClub(id);if(!c)return;
- const lead=c.role==='owner',data=await loadClub(id);if(!data)return;
- const act=async(op,more)=>{await api('club',{op,id,...more});state=await api('state');route(true);if(myClub(id))await clubManage(id,tab);else $('modal').close()};
+ const managed=adminMode()&&!myClub(id)?.brief;
+ const data=managed?await api('club?id='+id+'&manage=1'):await loadClub(id);
+ if(!data||managed&&!adminMode())return;
+ const c=managed?data.settings:myClub(id);if(!c)return;
+ const lead=c.role==='owner'&&ordinary(),request=(op,more)=>api('club',{op,id,...more,...(managed?{manage:true}:{})});
+ const act=async(op,more)=>{await request(op,more);state=await api('state');route(true);if(managed||myClub(id))await clubManage(id,tab);else $('modal').close()};
  const page=el('div','','account-page club-page'),tabs=c.brief&&clubTabs(c).length?clubTabs(c):[...clubTabs(c),['more',clubTabs(c).length?'tabMore':'infos']];
  if(!tabs.some(x=>x[0]===tab))tab=tabs[0][0];
  const field=(title,...nodes)=>{const box=el('div','','account-field');box.append(el('b',title),...nodes);return box};
@@ -4422,7 +4817,7 @@ async function clubManage(id,tab,open){
  if(tab==='look'&&c.brief)page.append(el('p',words('Clique sur l’icône ou sur le fond pour les changer.','Click the icon or the background to change them.','Klicke auf das Symbol oder den Hintergrund, um sie zu ändern.','Haz clic en el icono o en el fondo para cambiarlos.','Clicca sull’icona o sullo sfondo per cambiarli.','Нажми на значок или фон, чтобы изменить их.'),'club-note'));
  else if(tab==='look'){
    page.append(clubForm(c,t('Enregistrer'),body=>act('edit',body)));
-   page.append(field(words('Thème','Theme','Design','Tema','Tema','Тема'),...themePart(id,()=>myClub(id),body=>api('club',{op:'theme',id,...body}))));
+   page.append(field(words('Thème','Theme','Design','Tema','Tema','Тема'),...themePart(id,()=>managed?c:myClub(id),body=>request('theme',body))));
  }
  if(tab==='smiles'){
    page.append(el('p',words('Les membres s’en servent partout sur VIceLink, même en message privé, gratuitement. Les GIF restent animés.','Members can use them everywhere on VIceLink, even in private messages, for free. GIFs stay animated.','Mitglieder können sie überall auf VIceLink nutzen, auch in privaten Nachrichten, kostenlos. GIFs bleiben animiert.','Los miembros pueden usarlos en todo VIceLink, también en mensajes privados, gratis. Los GIF siguen animados.','I membri possono usarli ovunque su VIceLink, anche nei messaggi privati, gratis. Le GIF restano animate.','Участники могут использовать их везде в VIceLink, даже в личных сообщениях, бесплатно. GIF остаются анимированными.'),'club-note'));
@@ -4488,7 +4883,7 @@ async function clubManage(id,tab,open){
      const other=m.id!==state.user.id&&m.role!=='owner';
      if(lead&&other){
        const pick=el('select');pick.setAttribute('aria-label',w('role')+' · '+m.name);pick.append(new Option(t('Member'),'member'),...c.roles.map(r=>new Option(r.name,r.id)));pick.value=m.role;pick.onchange=()=>act('role',{uid:m.id,role:pick.value});
-       row.append(pick,tool('give','crown','transfer'))
+       row.append(pick);if(myClub(id)?.role==='owner')row.append(tool('give','crown','transfer'))
      }else{const s=el('small',title);if(his)s.style.color=readable(his.color);row.append(s)}
      if(other&&c.can.includes('moderate')&&(lead||!his?.rights.length||state.user.role==='admin'))row.append(tool('kick','kick','kick'),tool('ban','ban','ban'));
      list.append(row)
@@ -4514,7 +4909,7 @@ async function clubManage(id,tab,open){
    }
  }
  // Deleting is at the end of the first tab and of the last one.
- if(!c.brief&&(lead||state.user?.role==='admin')&&[tabs[0][0],'more'].includes(tab)){const end=el('div','','club-end');if(lead)end.append(el('p',w('ownerLeaves')));end.append(dropButton(c));page.append(end)}
+ if(!c.brief&&(managed||lead&&ordinary())&&tab==='more'){const end=el('div','','club-end');if(myClub(id)?.role==='owner')end.append(el('p',w('ownerLeaves')));end.append(dropButton(c));page.append(end)}
  const change=(key,width,height)=>()=>picker(async file=>{let pic;try{pic=await shrink(file,width,height,key==='banner'&&(()=>true))}catch(e){return key==='icon'?badPic(2):badBig(e)}await act('edit',{[key]:pic.data})},key==='banner'),may=c.can.includes('look');
  centreShow(c.name,{rename:may&&!c.brief?name=>act('edit',{name}):null,tab,tabs,go:key=>clubManage(id,key),picture:clubPicture(c),face:clubIcon(c),line:plural(c.members)+(c.online?' · '+c.online+' '+w('online'):''),banner:may?change('banner',1200,420):null,logo:may?change('icon',256,256):null,clear:may&&c.banner?()=>act('edit',{banner:null}):null},page)
 }
@@ -4577,7 +4972,7 @@ const modKinds={mod:['🎮',['Mod','Mod','Mod','Mod','Mod','Мод']],save:['�
 const modKind=id=>modKinds[id][0]+' '+words(...modKinds[id][1]);
 const sizeText=n=>n>=1048576?(n/1048576).toLocaleString(locale,{maximumFractionDigits:1})+' '+words('Mo','MB','MB','MB','MB','МБ'):Math.max(1,Math.round(n/1024)).toLocaleString(locale)+' '+words('Ko','KB','KB','KB','KB','КБ');
 const modLook={show:'online',kind:'',q:'',sort:'new',from:0};let modSerial=0,modTimer;
-const isStaff=()=>!!state.moderate;
+const isStaff=()=>ordinary()&&!!state.moderate;
 // Over the game (the launcher says INGAME): one bar for what friends need while they play. F6 sends a picture of the game (SHOT), which
 // leaves only once a place is chosen. A lobby is a private community of its own: a channel to write and a voice room for 8.
 const gw=k=>({general:words('Chat général','General chat','Allgemeiner Chat','Chat general','Chat generale','Общий чат'),friends:words('Amis','Friends','Freunde','Amigos','Amici','Друзья'),
@@ -4590,19 +4985,19 @@ const gw=k=>({general:words('Chat général','General chat','Allgemeiner Chat','
  sent:words('Capture partagée','Picture shared','Bild geteilt','Captura compartida','Immagine condivisa','Снимок отправлен'),only:words('Tout le monde la verra','Everyone will see it','Alle sehen es','Todos la verán','La vedranno tutti','Увидят все')}[k]);
 const myLobbies=()=>(state.clubs||[]).filter(c=>c.brief),lobbyRoom=(c,voice)=>c.rooms.find(r=>!!r.cap===voice&&(voice||!r.lock))?.id;
 // The lobby last opened, or the first one.
-const lobbyNow=()=>myLobbies().find(c=>c.id===saved('vl-lobby',0))||myLobbies()[0];
-function gameBar(on){
- document.querySelector('.game-bar')?.remove();document.documentElement.classList.toggle('in-game',on);if(!on||!state?.user)return;
- const bar=el('nav','','game-bar'),add=(shape,text,fn)=>{const b=button('',fn);b.append(icon(shape),el('span',text));bar.append(b);return b},to=(c,voice)=>{keep('vl-lobby',c.id);$('modal').close();location.hash=lobbyRoom(c,voice)||lobbyRoom(c,!voice)};
- add('hash',gw('general'),()=>{$('modal').close();location.hash='general'});
- add('people',gw('friends'),()=>{$('modal').close();dmView='friends';if(location.hash==='#messages')messagesPage();else location.hash='messages'});
- const c=lobbyNow();
- if(c){add('chatOn',c.name,()=>to(c,false));add('volume',gw('lobby'),()=>to(c,true))}
- if(joined){add('mic',gw('mic'),()=>$('mic').click());add('off',gw('quit'),()=>leave().then(()=>gameBar(true)))}
- if(c&&(c.role==='owner'||c.can.includes('moderate')))add('gear',gw('manage'),()=>clubManage(c.id,'people'));
- add('volume',lw('title'),()=>{$('modal').close();if(location.hash==='#lobbies')lobbiesPage();else location.hash='lobbies'});add('plus',gw('make'),lobbyForm);if(state.access.includes('clips'))add('film',cw('title'),()=>{$('modal').close();location.hash='clips'});bar.append(el('small',gw('shot')));
- document.querySelector('body>header').after(bar)
+
+// The page itself has it all: no bar of its own over the game any more (31/12/2026, the user).
+function gameBar(on){document.documentElement.classList.toggle('in-game',on);if(on)overGame('gta6')}
+// The page has just opened over a game: the first time, the tab of the communities of that game (31/12/2026, the user). Then it stays where it was left.
+let overLast=null;
+function overGame(id){
+ if(!state?.user||overLast===id)return;overLast=id;
+ if(directoryGame!==id){directoryGame=id;keep('vl-directory-game',id);serverPick.app='';serversShown=30;modLook.show='online';modLook.kind='';modLook.from=0;$('explore').dataset.drawn=''}
+ const at=tabs?tabs.findIndex(x=>x.h==='explore'):-1;
+ if(!tabs||(tabs[tabOn]?.h==='explore'))changeDirectory(id);else if(at>=0)useTab(at);else if(tabs.length<maxTabs)openTab('explore');else drawBand()
 }
+const plainName=s=>s.toLowerCase().replace(/[^a-z0-9]/g,'');
+const overExe=exe=>askBook().then(by=>{const name=plainName(exe==='gta6'?directoryGames.gta6:by.get(exe)||'');overGame(Object.keys(directoryGames).find(k=>plainName(directoryGames[k])===name)||'')});
 const lw=k=>({title:words('Lobbies','Lobbies','Lobbys','Lobbies','Lobby','Лобби'),
  text:words('Un vocal et un chat, pour jouer ensemble tout de suite. Entre, et tu es en vocal.','One call and one chat, to play together right away. Come in and you are in the call.','Ein Gespräch und ein Chat, um sofort zusammen zu spielen. Du trittst ein und bist im Gespräch.','Una llamada y un chat, para jugar juntos enseguida. Entras y ya estás en la llamada.','Una chiamata e una chat, per giocare subito insieme. Entri e sei in chiamata.','Звонок и чат, чтобы сразу играть вместе. Заходишь — и ты в звонке.'),
  mine:words('Mes lobbies','My lobbies','Meine Lobbys','Mis lobbies','Le mie lobby','Мои лобби'),open:words('Ouverts en ce moment','Open right now','Gerade offen','Abiertos ahora','Aperte adesso','Открыты сейчас'),
@@ -4619,7 +5014,7 @@ function lobbyDoors(now,change){
 // --- Servers: VIceLink's own and the players', as the directory gives them (/api/servers). Join opens the launcher in multiplayer (vimp://join/), Story Mode installed or not.
 const serverPort=30120;
 const sw=k=>({title:words('Serveurs','Servers','Server','Servidores','Server','Серверы'),
- text:words('Choisis un serveur et rejoins-le : le jeu se lance directement en multijoueur.','Pick a server and join it: the game starts straight in multiplayer.','Wähle einen Server und tritt bei: Das Spiel startet direkt im Mehrspielermodus.','Elige un servidor y únete: el juego se abre directamente en multijugador.','Scegli un server ed entra: il gioco parte subito in multigiocatore.','Выбери сервер и заходи: игра запустится сразу в мультиплеере.'),
+ text:words('Choisis un serveur pour jouer à plusieurs.','Pick a multiplayer server.','Wähle einen Multiplayer-Server.','Elige un servidor multijugador.','Scegli un server multigiocatore.','Выбери сервер для сетевой игры.'),
  ours:words('Nos serveurs','Our servers','Unsere Server','Nuestros servidores','I nostri server','Наши серверы'),
  theirs:words('Serveurs des joueurs','Players’ servers','Server der Spieler','Servidores de los jugadores','Server dei giocatori','Серверы игроков'),
  none:words('Aucun serveur de joueur en ligne. Sois le premier.','No player server online. Be the first.','Kein Spieler-Server online. Sei der Erste.','Ningún servidor de jugadores en línea. Sé el primero.','Nessun server dei giocatori online. Sii il primo.','Серверов игроков пока нет. Стань первым.'),addText:words('Avec son adresse et son port.','With its address and its port.','Mit Adresse und Port.','Con su dirección y su puerto.','Con indirizzo e porta.','По адресу и порту.'),
@@ -4628,10 +5023,10 @@ const sw=k=>({title:words('Serveurs','Servers','Server','Servidores','Server','�
  direct:words('Connexion directe','Direct connect','Direkt verbinden','Conexión directa','Connessione diretta','Прямое подключение'),
  directText:words('Pour un serveur qui n’est pas dans la liste. Change le port seulement si le serveur n’utilise pas ','For a server that is not in the list. Change the port only if the server does not use ','Für einen Server, der nicht in der Liste steht. Ändere den Port nur, wenn der Server nicht diesen nutzt: ','Para un servidor que no está en la lista. Cambia el puerto solo si el servidor no usa ','Per un server che non è in lista. Cambia la porta solo se il server non usa ','Для сервера не из списка. Меняй порт, только если сервер не использует ')+serverPort+'.',
  badAddress:words('Adresse incorrecte : il faut quatre nombres séparés par des points, puis un port.','Wrong address: it needs four numbers separated by dots, then a port.','Falsche Adresse: vier Zahlen mit Punkten dazwischen, dann ein Port.','Dirección incorrecta: hacen falta cuatro números separados por puntos y un puerto.','Indirizzo errato: servono quattro numeri separati da punti e una porta.','Неверный адрес: нужны четыре числа через точку и порт.'),
- others:words('Autres projets','Other projects','Andere Projekte','Otros proyectos','Altri progetti','Другие проекты'),othersText:words('Un serveur VIceLink s’ouvre avec VI-Engine. Les autres s’ouvrent avec le logiciel de leur projet : le bouton « Installer » y mène.','A VIceLink server opens with VI-Engine. The others open with their own project’s program: the “Install” button leads to it.','Ein VIMP-Server öffnet sich mit VI-Engine. Die anderen öffnen sich mit dem Programm ihres Projekts: „Installieren“ führt dorthin.','Un servidor VIceLink se abre con VI-Engine. Los demás se abren con el programa de su proyecto: el botón «Instalar» lleva a él.','Un server VIceLink si apre con VI-Engine. Gli altri si aprono con il programma del loro progetto: il pulsante «Installa» ci porta.','Сервер VIceLink открывается через VI-Engine. Остальные — программой своего проекта: к ней ведёт кнопка «Установить».'),
+ others:words('Autres projets','Other projects','Andere Projekte','Otros proyectos','Altri progetti','Другие проекты'),othersText:words('Un serveur VIceLink s’ouvre avec VI-Engine. Les autres s’ouvrent avec le logiciel de leur projet : le bouton « Installer » y mène.','A VIceLink server opens with VI-Engine. The others open with their own project’s program: the “Install” button leads to it.','Ein VIceLink-Server öffnet sich mit VI-Engine. Die anderen öffnen sich mit dem Programm ihres Projekts: „Installieren“ führt dorthin.','Un servidor VIceLink se abre con VI-Engine. Los demás se abren con el programa de su proyecto: el botón «Instalar» lleva a él.','Un server VIceLink si apre con VI-Engine. Gli altri si aprono con il programma del loro progetto: il pulsante «Installa» ci porta.','Сервер VIceLink открывается через VI-Engine. Остальные — программой своего проекта: к ней ведёт кнопка «Установить».'),
  all:words('Tous','All','Alle','Todos','Tutti','Все'),find:words('Chercher un serveur','Search servers','Server suchen','Buscar un servidor','Cerca un server','Искать сервер'),theirOpening:words('Le lanceur de ce projet s’ouvre… S’il ne vient pas, installe-le avec le bouton à côté.','This project’s launcher is opening… If it does not come, install it with the button beside.','Der Launcher dieses Projekts öffnet sich… Falls nicht, installiere ihn von dessen Website.','El launcher de este proyecto se está abriendo… Si no aparece, instálalo desde su sitio.','Il launcher di questo progetto si apre… Se non arriva, installalo dal suo sito.','Лаунчер этого проекта открывается… Если нет, установи его с сайта проекта.'),
  add:words('Ajouter un serveur','Add a server','Server hinzufügen','Añadir un servidor','Aggiungi un server','Добавить сервер'),
- app:words('Autre logiciel (vide pour VIceLink)','Other program (empty for VIceLink)','Anderes Programm (leer für VIceLink)','Otro programa (vacío para VIceLink)','Altro programma (vuoto per VIceLink)','Другая программа (пусто для VIceLink)'),
+ app:words('Nom du portage','Port name','Name der Portierung','Nombre del port','Nome del port','Название порта'),
  appText:words('Un serveur d’un autre logiciel s’ouvre avec son propre lanceur : ici, on copie son adresse.','A server of another program opens with its own launcher: here you copy its address.','Ein Server eines anderen Programms öffnet sich mit dessen Launcher: Hier kopierst du die Adresse.','Un servidor de otro programa se abre con su propio launcher: aquí se copia su dirección.','Un server di un altro programma si apre con il suo launcher: qui si copia l’indirizzo.','Сервер другой программы открывается её лаунчером: здесь можно скопировать адрес.'),
  link:words('Page du logiciel (https)','Program’s page (https)','Seite des Programms (https)','Página del programa (https)','Pagina del programma (https)','Страница программы (https)'),
  site:words('Voir le site','Open the site','Website öffnen','Ver el sitio','Apri il sito','Открыть сайт'),
@@ -4642,38 +5037,89 @@ const sw=k=>({title:words('Serveurs','Servers','Server','Servidores','Server','�
  full:words('Complet','Full','Voll','Completo','Pieno','Заполнен'),lock:words('Mot de passe demandé','Password needed','Passwort nötig','Pide contraseña','Richiede password','Нужен пароль'),
  opening:words('Le lanceur s’ouvre… S’il ne vient pas, installe VI-Engine sur vimp.fr.','The launcher is opening… If it does not come, install VI-Engine from vimp.fr.','Der Launcher öffnet sich… Falls nicht, installiere VI-Engine von vimp.fr.','El launcher se está abriendo… Si no aparece, instala VI-Engine desde vimp.fr.','Il launcher si apre… Se non arriva, installa VI-Engine da vimp.fr.','Лаунчер открывается… Если его нет, установи VI-Engine с vimp.fr.')}[k]);
 function joinServer(address){notify(sw('opening'));location.href='vimp://join/'+address}
-function serverAdd(){
+function viewPhoto(img){
+ const dlg=el('dialog','','vl-lightbox'),pic=new Image(),exit=button('×',()=>dlg.close());
+ exit.setAttribute('aria-label',t('Fermer'));pic.src=img.currentSrc||img.src;pic.alt=img.alt;
+ dlg.append(pic,exit);dlg.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dlg.close()}};dlg.onclick=e=>{if(e.target===dlg)dlg.close()};dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal()
+}
+function nativeHand({game,app}){return (game||'gta6')==='gta6' && /^(?:vice[\s-]*link|vi[\s-]*engine)?$/i.test((app||'').trim())}
+function serverAdd(external=false){
  if(!state.user)return auth();
+ if(!directoryGame||directoryGame==='gta6'){
+   if(external!==true){
+     const pane=el('div','','server-add');
+     pane.append(el('b','VIceLink · Grand Theft Auto VI'),el('p',words('Ajoute ta clé dans server.cfg, mets public = 1 et démarre ton serveur. Il apparaît automatiquement après vérification de la clé.','Set your key and public = 1 in server.cfg, then start the server. It appears automatically once verified.','Schlüssel und public = 1 in server.cfg eintragen und Server starten. Nach Prüfung erscheint er automatisch.','Pon tu clave y public = 1 en server.cfg e inicia el servidor. Aparecerá al verificarse.','Inserisci la chiave e public = 1 in server.cfg e avvia il server. Comparirà dopo la verifica.','Укажи ключ и public = 1 в server.cfg и запусти сервер. После проверки он появится автоматически.')),
+       button(t('Mes serveurs'),hosts,'primary'),button(words('Autre jeu ou portage','Other game or port','Anderes Spiel oder Port','Otro juego o port','Altro gioco o port','Другая игра или порт'),()=>serverAdd(true)));
+     return show(sw('add'),pane)
+   }
+ }
  const f=el('form','','server-add'),input=(name,label,max,type='text')=>{const i=el('input'),l=el('label',label);i.name=name;i.type=type;i.maxLength=max;l.append(i);f.append(l);return i},team=isStaff();
- const name=input('name',t('Nom'),60),ip=input('ip','IP',15),port=input('port','Port',5,'number'),app=input('app',sw('app'),40);f.append(el('small',sw('appText')));const about=input('about',w('about'),200),link=team?input('link',sw('link'),200,'url'):null;
- name.required=ip.required=port.required=true;name.minLength=3;ip.placeholder='0-255 . 0-255 . 0-255 . 0-255';port.min=1;port.max=65535;port.value=serverPort;const go=el('button',sw('add'),'primary');go.type='submit';f.append(go);
- f.onsubmit=async e=>{e.preventDefault();go.disabled=true;try{const r=await api('handserver',{op:'add',name:name.value,address:ip.value.trim()+':'+Number(port.value),app:app.value,about:about.value,...(link?{link:link.value.trim()}:{})});$('modal').close();if(!r.ok)notify(sw('sent'));serversPage()}catch(err){notify(err.status===409?sw('there'):err.status===400?sw('badAddress'):err.message)}finally{go.disabled=false}};
+ const game=gameSelect(directoryGame||'gta6');f.append(game);const name=input('name',t('Nom'),60),ip=input('ip','IP',15),port=input('port','Port',5,'number'),app=input('app',sw('app'),40);f.append(el('small',sw('appText')));const about=input('about',w('about'),200),link=team?input('link',sw('link'),200,'url'):null;
+ const updateGame=()=>{app.required=game.value==='gta6';app.parentNode.hidden=app.parentNode.nextElementSibling.hidden=game.value!=='gta6';port.value=game.value==='gta6'?serverPort:''};game.onchange=updateGame;
+ name.required=ip.required=port.required=true;name.minLength=3;ip.placeholder='0-255 . 0-255 . 0-255 . 0-255';port.min=1;port.max=65535;updateGame();const go=el('button',sw('add'),'primary');go.type='submit';f.append(go);
+ f.onsubmit=async e=>{e.preventDefault();if(nativeHand({game:game.value,app:app.value}))return hosts();go.disabled=true;try{const r=await api('handserver',{op:'add',game:game.value,name:name.value,address:ip.value.trim()+':'+Number(port.value),app:app.value,about:about.value,...(link?{link:link.value.trim()}:{})});$('modal').close();if(!r.ok)notify(sw('sent'));serversPage()}catch(err){notify(err.status===409?sw('there'):err.status===400?sw('badAddress'):err.message)}finally{go.disabled=false}};
  show(sw('add'),f);name.focus()
 }
 // All the servers together (29/12/2026, the user): ours first, then everybody's, the fullest first; a search and one button a project.
 let vimpRows=null,otherData={projects:[],servers:[]},serversShown=30;const serverPick={app:'',q:''};
 // A project without any server to show has no place in the list (29/12/2026, the user).
-async function otherServersList(serial){const r=await fetch('/api/other-servers');if(!r.ok)return;const got=await r.json();got.projects=got.projects.filter(p=>got.servers.some(s=>s.app===p.app));otherData=got;if(serverPick.app&&!['VIceLink','#ports'].includes(serverPick.app)&&!got.projects.some(p=>p.app===serverPick.app))serverPick.app='';await portsList().catch(()=>{});if(serial===playSerial)serversDraw()}
+async function otherServersList(serial){const r=await fetch('/api/other-servers');if(!r.ok)return;const got=await r.json();got.projects=got.projects.filter(p=>got.servers.some(s=>s.app===p.app));otherData=got;if(serverPick.app&&!['VIceLink','#ports','community'].includes(serverPick.app)&&!got.projects.some(p=>p.app===serverPick.app))serverPick.app='';await portsList().catch(()=>{});if(serial===playSerial)serversDraw()}
 const noBanner=new Map();
-function serverCard(s){
- const port=s.address?.split(':')[1],box=el('article','','server-card'),head=el('div','','server-head'),name=el('b',s.name),line=el('div','','server-line'),foot=el('div','','server-foot'),full=s.maxPlayers>0&&s.players>=s.maxPlayers,copy=async()=>{await navigator.clipboard.writeText(s.address);notify(sw('copied'))};
+// The software a server is played with, always written the same way: "Port : VI-Engine".
+const portLabel=s=>s.game&&s.game!=='gta6'?directoryGames[s.game]:words('Port : ','Port: ','Port: ','Port: ','Port: ','Порт: ')+(s.app||'VI-Engine');
+const serverKey=s=>(s.app||'')+'|'+(s.address||s.name);
+let serverChosen='';
+function serverDetails(s){
+ const side=$('serverSide');if(!side)return;
+ if(!s){side.replaceChildren(el('p',words('Clique sur un serveur pour voir ses détails.','Click a server to see its details.','Klick auf einen Server für Details.','Haz clic en un servidor para ver sus detalles.','Fai clic su un server per i dettagli.','Нажми на сервер, чтобы увидеть подробности.'),'club-empty'));return}
+ const card=serverCard(s,true),facts=el('dl','','server-facts'),fact=(name,value,cls='')=>{if(value===undefined||value===null||value==='')return;const dd=el('dd','',cls);dd.append(value);facts.append(el('dt',name),dd)},yes=v=>v===true?words('Oui','Yes','Ja','Sí','Sì','Да'):v===false?words('Non','No','Nein','No','No','Нет'):'';
+ if(Number.isInteger(s.players))fact(words('Joueurs','Players','Spieler','Jugadores','Giocatori','Игроки'),s.players+(s.maxPlayers?' / '+s.maxPlayers:''));
+ if(typeof s.locked==='boolean')fact(words('Accès','Access','Zugang','Acceso','Accesso','Доступ'),s.locked?words('Mot de passe','Password','Passwort','Contraseña','Password','Пароль'):words('Ouvert à tous','Open to all','Offen für alle','Abierto a todos','Aperto a tutti','Открыт для всех'),s.locked?'locked':'open');
+ fact(words('Mode','Mode','Modus','Modo','Modalità','Режим'),s.mode);
+ fact(words('Adresse','Address','Adresse','Dirección','Indirizzo','Адрес'),s.address);
+ fact(words('Pays','Country','Land','País','Paese','Страна'),/^[A-Z]{2}$/.test(s.country||'')?new Intl.DisplayNames([locale],{type:'region'}).of(s.country):'');
+ if(Number.isFinite(s.relayPingMs))fact('Ping',s.relayPingMs+' ms');
+ fact(words('Version','Version','Version','Versión','Versione','Версия'),s.version);
+ fact(words('Passants et circulation','People and traffic','Passanten und Verkehr','Gente y tráfico','Passanti e traffico','Прохожие и движение'),yes(s.ambient));
+ const foot=card.querySelector('.server-foot');foot.before(facts);
+ if(s.resources?.length){const chips=el('div','','server-line');chips.append(...s.resources.slice(0,18).map(x=>el('span',x)));if(s.resources.length>18)chips.append(el('span','+ '+(s.resources.length-18)));foot.before(el('b',words('Ressources','Resources','Ressourcen','Recursos','Risorse','Ресурсы'),'server-sub'),chips)}
+ if(s.locked)foot.before(el('p',s.other||s.app?words('Un mot de passe est demandé à l’entrée.','A password is asked at the door.','Beim Beitritt wird ein Passwort verlangt.','Se pide una contraseña al entrar.','All’ingresso serve una password.','При входе нужен пароль.'):words('Le lanceur te demandera le mot de passe.','The launcher will ask you for the password.','Der Launcher fragt nach dem Passwort.','El launcher te pedirá la contraseña.','Il launcher ti chiederà la password.','Лаунчер спросит пароль.'),'server-lock'));
+ const close=button('×',()=>{serverChosen='';for(const x of document.querySelectorAll('.server-card.chosen'))x.classList.remove('chosen');side.classList.remove('up');serverDetails(null)},'server-close');close.setAttribute('aria-label',t('Fermer'));card.append(close);
+ side.replaceChildren(el('h3',words('Serveur choisi','Chosen server','Gewählter Server','Servidor elegido','Server scelto','Выбранный сервер')),card)
+}
+function serverCard(s,whole=false){
+ const box=el('article','','server-card'),head=el('div','','server-head'),name=el('b',s.name),line=el('div','','server-line'),foot=el('div','','server-foot'),full=s.maxPlayers>0&&s.players>=s.maxPlayers,copy=async()=>{await navigator.clipboard.writeText(s.address);notify(sw('copied'))};
  const out=(text,url,cls)=>{const a=link(text,url,cls);a.target='_blank';a.rel='noopener noreferrer nofollow';a.classList.add('server-site');return a};
  if(s.locked){const i=icon('lock');i.setAttribute('aria-label',sw('lock'));name.prepend(i);name.title=sw('lock')}
  head.append(name);if(Number.isInteger(s.players))head.append(el('span',s.players+(s.maxPlayers?' / '+s.maxPlayers:''),'server-count'));
- line.append(el('span',s.app||'VIceLink','server-app'));if(s.ok===false)line.append(el('span',sw('waits'),'server-port'));
- if(s.country&&/^[A-Z]{2}$/.test(s.country))line.append(el('span',s.country));if(s.mode)line.append(el('span',s.mode));if(port)line.append(el('span','Port '+port));if(Number.isFinite(s.relayPingMs))line.append(el('span',s.relayPingMs+' ms'));
- if(s.other){
-   if(s.join)foot.append(button(w('join'),()=>{notify(sw('theirOpening'));location.href=s.join},'primary'),ico(sw('copy'),'copy',copy));const theirs=portRows?.find(p=>p.multi&&p.name===s.app);foot.append(out(sw('getIt'),theirs?.files?.length===1?theirs.files[0].url:s.release,s.join?'':'primary'));foot.lastChild.title=sw('getIt')+' '+s.app
- }else{
-   // Our servers need VI-Engine: the app knows whether this PC has it, a browser does not. The button always takes the version that is on the site.
-   const setup=()=>{const a=out(sw('getIt'),'https://vimp.fr/',engineMissing()?'primary':'');a.removeAttribute('target');a.title=sw('getIt')+' VI-Engine';return a};
-   if(!s.app&&engineMissing())foot.append(setup());else{const go=s.app?button(sw('copy'),copy,'primary'):button(full?sw('full'):w('join'),()=>joinServer(s.address),'primary');go.disabled=full&&!s.app;foot.append(go);if(!s.app&&!runnerApp())foot.append(setup())}if(s.link)foot.append(out(sw('site'),s.link));
+ line.append(el('span',portLabel(s),'server-app'));if(s.ok===false)line.append(el('span',sw('waits'),'server-port'));
+ if(s.country&&/^[A-Z]{2}$/.test(s.country))line.append(el('span',s.country));if(s.mode&&!whole)line.append(el('span',s.mode));if(Number.isFinite(s.relayPingMs)&&!whole)line.append(el('span',s.relayPingMs+' ms'));
+ // Join on the left, the address to copy on its right. What is missing to join is offered on the ports' page.
+ const join=async()=>{
+   await askRunners();const there=runnerFor(s);
+   if(!s.app){if(!there)return portsFor(s);joinServer(s.address)}
+   else if(!s.join||runnerApp()&&runnersTold()&&!there)return portsFor(s);
+   else{notify(sw('theirOpening'));location.href=s.join}
+   // A browser does not know what is installed: nothing took its place in front, so nothing opened.
+   if(!runnerApp())setTimeout(()=>{if(!document.hidden&&document.hasFocus())portsFor(s)},2600)
+ };
+ const go=button(full?sw('full'):w('join'),join,'primary');go.disabled=full;
+ if(!s.other&&s.app){if(s.link)foot.append(out(sw('site'),s.link,'primary'))}else foot.append(go);
+ if(s.address)foot.append(ico(sw('copy'),'copy',copy));
+ if(!s.other){if(!s.app&&s.link)foot.append(out(sw('site'),s.link));
    if(s.id){if(s.ok===false&&isStaff())foot.append(ico(words('Accepter','Accept','Annehmen','Aceptar','Accetta','Принять'),'check',async()=>{await api('handserver',{op:'accept',id:s.id});serversPage()}));if(s.mine)foot.append(ico('Supprimer','remove',async()=>{if(!confirm(t('Confirmer ?')))return;await api('handserver',{op:'remove',id:s.id});serversPage()}))}
-   else if(state.user?.role==='admin')foot.append(ico(s.official?words('Retirer de nos serveurs','Remove from our servers','Aus unseren Servern entfernen','Quitar de nuestros servidores','Togli dai nostri server','Убрать из наших серверов'):words('Mettre dans nos serveurs','Add to our servers','Zu unseren Servern hinzufügen','Añadir a nuestros servidores','Metti tra i nostri server','Добавить в наши серверы'),s.official?'cross':'crown',async()=>{await api('ownserver',{address:s.address,on:!s.official});serversPage()}))
+   else if(adminMode())foot.append(ico(s.official?words('Retirer de nos serveurs','Remove from our servers','Aus unseren Servern entfernen','Quitar de nuestros servidores','Togli dai nostri server','Убрать из наших серверов'):words('Mettre dans nos serveurs','Add to our servers','Zu unseren Servern hinzufügen','Añadir a nuestros servidores','Metti tra i nostri server','Добавить в наши серверы'),s.official?'cross':'crown',async()=>{await api('ownserver',{address:s.address,on:!s.official});serversPage()}))
  }
- const art=el('div','','server-art'),pic=new Image(),own=picFile(coverPictures[[...(s.address||s.name)].reduce((n,c)=>n*31+c.charCodeAt(0)>>>0,7)%coverPictures.length]);pic.alt='';pic.loading='lazy';pic.src=own;art.append(pic);
+ const art=el('div','','server-art'),pic=new Image(),own=s.official?/pvp/i.test(s.name)?'/vl-street.jpeg':'/vl-coast.jpeg':picFile(coverPictures[[...(s.address||s.name)].reduce((n,c)=>n*31+c.charCodeAt(0)>>>0,7)%coverPictures.length]);pic.alt='';pic.loading='lazy';pic.src=own;art.append(pic);
  // The server's own banner over our drawing, once it is there.
  if((s.bannerUrl||s.app==='VI:MP')&&!(noBanner.get(s.address)>Date.now())){const real=new Image();real.alt='';real.loading='lazy';real.onerror=()=>{noBanner.set(s.address,Date.now()+1800000);real.remove()};real.src='/api/server-banner?address='+encodeURIComponent(s.address);art.append(real)}
+ if(whole){art.onclick=()=>viewPhoto(art.querySelector('img:last-of-type'));art.style.cursor='zoom-in'}
+ else{
+   // A click anywhere but on its buttons shows the server on the right.
+   box.tabIndex=0;box.classList.toggle('chosen',serverChosen===serverKey(s));
+   const pick=()=>{serverChosen=serverKey(s);for(const x of box.parentNode.children)x.classList.toggle('chosen',x===box);serverDetails(s);$('serverSide')?.classList.add('up')};
+   box.onclick=e=>{if(!e.target.closest('button,a'))pick()};box.onkeydown=e=>{if(e.key==='Enter'&&e.target===box)pick()}
+ }
  if(s.official)art.append(el('span',words('Officiel','Official','Offiziell','Oficial','Ufficiale','Официальный'),'server-own'));
  box.append(art,head,line);if(s.description&&s.description!==s.name)box.append(el('p',s.description));box.append(foot);return box
 }
@@ -4681,7 +5127,7 @@ function serverCard(s){
 // on this device: a newer one says "update".
 let portRows=null;
 const portsTaken=()=>{try{return JSON.parse(localStorage.getItem('vl-ports'))||{}}catch{return {}}};
-const pw=k=>({page:words('Sa page','Its page','Seite','Su página','La sua pagina','Страница'),name:words('Portages','Ports','Ports','Ports','Port','Порты'),text:words('Le logiciel qui fait tourner le jeu sur PC. Chacun est fait par son auteur : le bouton prend sa dernière version chez lui. Un .zip se décompresse, puis « Jouer » le retrouve.','The program that runs the game on a PC. Each one is made by its author: the button takes its last version from them. Unzip a .zip, then “Play” finds it.','Das Programm, das das Spiel auf dem PC ausführt. Jedes stammt von seinem Autor: Der Knopf öffnet dessen Seite mit der neuesten Version.','El programa que hace funcionar el juego en PC. Cada uno es de su autor: el botón abre su página, con su última versión.','Il programma che fa girare il gioco su PC. Ognuno è del suo autore: il pulsante apre la sua pagina, con l’ultima versione.','Программа, которая запускает игру на ПК. У каждой свой автор: кнопка открывает его страницу с последней версией.'),
+const pw=k=>({page:words('Source','Source','Quelle','Fuente','Fonte','Источник'),name:words('Portages','Ports','Ports','Ports','Port','Порты'),text:words('Le logiciel qui fait tourner le jeu sur PC. Chacun est fait par son auteur : le bouton prend sa dernière version chez lui. Un .zip se décompresse, puis « Jouer » le retrouve.','The program that runs the game on a PC. Each one is made by its author: the button takes its last version from them. Unzip a .zip, then “Play” finds it.','Das Programm, das das Spiel auf dem PC ausführt. Jedes stammt von seinem Autor: Der Knopf öffnet dessen Seite mit der neuesten Version.','El programa que hace funcionar el juego en PC. Cada uno es de su autor: el botón abre su página, con su última versión.','Il programma che fa girare il gioco su PC. Ognuno è del suo autore: il pulsante apre la sua pagina, con l’ultima versione.','Программа, которая запускает игру на ПК. У каждой свой автор: кнопка открывает его страницу с последней версией.'),
  update:words('Mettre à jour','Update','Aktualisieren','Actualizar','Aggiorna','Обновить'),again:words('Retélécharger','Download again','Erneut laden','Descargar de nuevo','Scarica di nuovo','Скачать снова'),taken:words('Déjà téléchargé','Already downloaded','Schon geladen','Ya descargado','Già scaricato','Уже скачано'),fresh:words('Nouvelle version','New version','Neue Version','Nueva versión','Nuova versione','Новая версия'),
  off:words('La liste des portages ne répond pas. Réessaie dans un instant.','The list of ports does not answer. Try again in a moment.','Die Liste der Ports antwortet nicht. Versuch es gleich noch einmal.','La lista de ports no responde. Inténtalo en un momento.','La lista dei port non risponde. Riprova tra poco.','Список портов не отвечает. Попробуй чуть позже.')}[k]);
 async function portsList(){if(!portRows){const r=await fetch('/api/ports');if(!r.ok)throw Error();const rows=await r.json();if(rows.length)portRows=rows}return portRows||[]}
@@ -4702,22 +5148,36 @@ function portsDraw(grid){
  if(portRows)return grid.replaceChildren(el('p',pw('text'),'server-note wide'),...portRows.filter(p=>!p.multi).map(portCard));
  grid.replaceChildren(loading());portsList().catch(()=>[]).then(rows=>{if(!grid.isConnected||serverPick.app!=='#ports')return;rows.length?portsDraw(grid):grid.replaceChildren(el('p',pw('off'),'club-empty'))})
 }
+const serverPages=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting&&e.target.isConnected)){serverPages.disconnect();serversShown+=60;serversDraw()}},{rootMargin:'500px'});
 function serversDraw(){
- const grid=$('serverList'),chips=$('serverApps');if(!grid||!chips)return;const q=serverPick.q.trim().toLowerCase(),apps=['','VIceLink',...otherData.projects.map(p=>p.app),'#ports'],nameOf=app=>app==='#ports'?pw('name'):app||sw('all');
+ const grid=$('serverList'),chips=$('serverApps');if(!grid||!chips)return;const q=serverPick.q.trim().toLowerCase(),apps=['','VIceLink','community'],nameOf=app=>app==='community'?words('Communauté','Community','Community','Comunidad','Comunità','Сообщество'):app||sw('all');
  if([...chips.children].map(b=>b.textContent).join()!==apps.map(nameOf).join())chips.replaceChildren(...apps.map(app=>{const b=button('',()=>{serverPick.app=app;serversShown=30;for(const o of chips.children)o.setAttribute('aria-pressed',String(o===b));serversDraw()});b.textContent=nameOf(app);if(app==='#ports')b.classList.add('ports-chip');b.setAttribute('aria-pressed',String(serverPick.app===app));return b}));
  if(serverPick.app==='#ports'){if(!grid.querySelector('.port-card'))portsDraw(grid);return}
- const list=[...(vimpRows||[]),...otherData.servers.map(s=>({...s,other:true}))].filter(s=>(!serverPick.app||(s.app||'VIceLink')===serverPick.app)&&(!q||(s.name+' '+(s.description||'')+' '+(s.mode||'')+' '+(s.app||'VIceLink')).toLowerCase().includes(q)));
- list.sort((a,b)=>Number(!!b.official)-Number(!!a.official)||(b.players||0)-(a.players||0)||a.name.localeCompare(b.name,locale,{numeric:true}));
- const plus=button('',serverAdd,'lobby-new');plus.append(icon('plus'),el('b',sw('add')),el('small',sw('addText')));
- const cards=list.slice(0,serversShown).map(serverCard);if(!q)cards.unshift(plus);
- // The projects without a public list: their servers are on their own page.
- if(!q)cards.push(...otherData.projects.filter(p=>!p.listed&&(!serverPick.app||serverPick.app===p.app)).map(p=>{const box=el('article','','server-card small'),head=el('div','','server-head'),foot=el('div','','server-foot');head.append(el('b',p.app));for(const [text,url] of [[sw('theirList'),p.site],[sw('getIt'),p.release]]){const a=link(text,url);a.target='_blank';a.rel='noopener noreferrer nofollow';a.classList.add('server-site');foot.append(a)}box.append(head,el('p',sw('ownPage')),foot);return box}));
+ const list=[...(vimpRows||[]),...otherData.servers.map(s=>({...s,other:true}))].filter(s=>(!directoryGame||(s.game||'gta6')===directoryGame)&&(!serverPick.app||serverPick.app==='#ports'||(s.official?'VIceLink':s.other||s.app?'community':'VIceLink')===serverPick.app)&&(!q||(s.name+' '+(directoryGames[s.game||'gta6']||'')+' '+(s.description||'')+' '+(s.mode||'')+' '+(s.app||'VIceLink')).toLowerCase().includes(q)));
+ list.sort((a,b)=>Number(!!b.official)-Number(!!a.official)||Number(!!(a.other||a.app))-Number(!!(b.other||b.app))||(b.players||0)-(a.players||0)||a.name.localeCompare(b.name,locale,{numeric:true}));
+ const plus=button('',serverAdd,'lobby-new');plus.append(icon('plus'),el('b',sw('add')),el('small',directoryGame&&directoryGame!=='gta6'?sw('addText'):words('Automatique avec ta clé VIceLink','Automatic with your VIceLink key','Automatisch mit VIceLink-Schlüssel','Automático con tu clave VIceLink','Automatico con chiave VIceLink','Автоматически по ключу VIceLink')));
+ let tile=plus;
+ if(directoryGame==='gta6'){
+   tile=el('div','','vl-server-tools');
+   const manage=button('',hosts,'vl-host-manage');
+   manage.append(icon('rack'),el('span',words('Gérer mes serveurs','Manage my servers','Meine Server verwalten','Gestionar mis servidores','Gestisci i miei server','Управление серверами')));
+   tile.append(plus,manage)
+ }
+ const cards=list.slice(0,serversShown).map(s=>serverCard(s));if(!q)cards.unshift(tile);   // first, at the left (31/12/2026, the user)
  if(vimpRows===null&&(!serverPick.app||serverPick.app==='VIceLink'))cards.unshift(el('p',sw('off'),'server-note wide'));
- if(!cards.length)cards.push(el('p',t('Aucun résultat'),'club-empty'));if(list.length>serversShown)cards.push(button('+ '+(list.length-serversShown),()=>{serversShown+=60;serversDraw()},'server-more'));
- grid.replaceChildren(...cards)
+ if(!cards.length)cards.push(el('p',t('Aucun résultat'),'club-empty'));if(list.length>serversShown){
+   const tail=el('div','','vl-tail');cards.push(tail);
+   serverPages.disconnect();serverPages.observe(tail)
+ }
+ grid.replaceChildren(...cards);
+ const shown=list.find(s=>serverKey(s)===serverChosen);
+ // Nothing chosen yet: the first one, on a wide window.
+ if(shown||!serverChosen)serverDetails(shown||list[0]);if(!serverChosen&&list[0]&&innerWidth>1180){serverChosen=serverKey(list[0]);grid.querySelector('.server-card')?.classList.add('chosen')}
 }
 let playAgain,playSerial=0;
 async function serversPage(){
+ // No game chosen: no server of any (30/12/2026, the user).
+ if(!directoryGame){location.hash='explore';return gameGallery()}
  const serial=++playSerial,page=$('explore');
  if(exploring!=='play'||page.dataset.drawn!=='play '+locale){
    openShelf('play');page.dataset.drawn='play '+locale;
@@ -4726,11 +5186,13 @@ async function serversPage(){
    ip.name='ip';ip.placeholder='0-255 . 0-255 . 0-255 . 0-255';ip.maxLength=15;ip.required=true;ip.setAttribute('aria-label','IP');port.name='port';port.type='number';port.min=1;port.max=65535;port.required=true;port.value=serverPort;port.setAttribute('aria-label','Port');
    const box=(name,node)=>{const l=el('label');l.append(el('small',name),node);return l};go.type='submit';form.append(box('IP',ip),box('Port',port),go);
    form.onsubmit=e=>{e.preventDefault();const a=ip.value.trim(),p=Number(port.value);if(!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(a)||a.split('.').some(n=>Number(n)>255||String(Number(n))!==n)||!Number.isInteger(p)||p<1||p>65535)return notify(sw('badAddress'));joinServer(a+':'+p)};
-   const direct=el('section','','server-direct-box');direct.append(el('h2',sw('direct')),el('p',sw('directText')),form);page.replaceChildren(hero,filters,el('p',sw('othersText'),'server-note'),body,direct);page.prepend(voiceBar)
+   const direct=el('section','','server-direct-box');direct.append(el('h2',sw('direct')),el('p',sw('directText')),form);if(!directoryGame||directoryGame==='gta6'){direct.querySelector('h2').textContent+=' · GTA VI';hero.append(direct)}
+   else{said.querySelector('h1').textContent=directoryGames[directoryGame];said.querySelector('p').textContent=sw('addText');acts.replaceChildren(button(sw('add'),serverAdd,'primary'))}
+   const split=el('div','','server-split'),side=el('aside');side.id='serverSide';split.append(body,side);page.replaceChildren(hero,filters,split);page.prepend(voiceBar)
  }
  otherServersList(serial).catch(()=>{});rooms();clearTimeout(playAgain);playAgain=setTimeout(()=>{if(exploring==='play'&&!document.hidden)serversPage().catch(()=>{})},30000);
  let list=null;const byHand=api('handservers').catch(()=>[]);try{const r=await fetch('/api/servers',{cache:'no-store'});if(r.ok)list=(await r.json()).servers}catch{}
- const hand=(await byHand).filter(h=>!list?.some(s=>s.address===h.address));if(!list&&hand.length)list=[];
+ const hand=(await byHand).filter(h=>!nativeHand(h)&&!list?.some(s=>s.address===h.address&&(h.game||'gta6')==='gta6'));if(!list&&hand.length)list=[];
  if(serial!==playSerial||exploring!=='play'||!$('serverList'))return;
  vimpRows=Array.isArray(list)?[...list,...hand]:null;serversDraw()
 }
@@ -4769,7 +5231,7 @@ function lobbyForm(){
      state=await api('state');keep('vl-lobby',id);const c=myClub(id);let told=0;
      // The invitation goes as a private message, encrypted like the others: only when this device holds the key.
      if(picked.size&&await keyState().catch(()=>'')==='ready')for(const peer of picked)try{const {key}=await api('dm?peer='+peer);await api('dm',{op:'send',peer,text:await sealMessage(gw('come')+' '+inviteLink(c.code),peer,key)});told++}catch{}
-     $('modal').close();location.hash=target;route();lobbyVoice(id).then(()=>gameBar(document.documentElement.classList.contains('in-game'))).catch(e=>notify(e.message));gameBar(document.documentElement.classList.contains('in-game'));
+     $('modal').close();location.hash=target;route();lobbyVoice(id).catch(e=>notify(e.message));
      if(!told||told<picked.size)clubShare(c,true)
    }catch(err){notify(err.status===409?w('tooMany'):err.message)}finally{go.disabled=false}
  };
@@ -4798,9 +5260,12 @@ const pw_=k=>({title:words('Carte','Map','Karte','Mapa','Mappa','Карта'),te
  mine:words('Notes des joueurs','Players’ notes','Notizen der Spieler','Notas de jugadores','Note dei giocatori','Заметки игроков'),known:words('Lieux connus','Known places','Bekannte Orte','Lugares conocidos','Luoghi noti','Известные места'),wait:words('En attente de validation','Waiting for approval','Wartet auf Freigabe','Pendiente de validación','In attesa di approvazione','Ждёт проверки'),sent:words('Ta note attend une validation : tu en as déjà 5 sur la carte.','Your note waits for approval: you already have 5 on the map.','Deine Notiz wartet auf Freigabe: Du hast schon 5 auf der Karte.','Tu nota espera validación: ya tienes 5 en el mapa.','La tua nota attende l’approvazione: ne hai già 5 sulla mappa.','Заметка ждёт проверки: у тебя уже 5 на карте.'),
  done:words('Ajouté sur la carte','Added to the map','Zur Karte hinzugefügt','Añadido al mapa','Aggiunto alla mappa','Добавлено на карту'),ok:words('Valider','Approve','Freigeben','Validar','Approva','Одобрить'),copy:words('Copier la position','Copy the position','Position kopieren','Copiar la posición','Copia la posizione','Копировать координаты'),link:words('Copier le lien','Copy the link','Link kopieren','Copiar el enlace','Copia il link','Копировать ссылку'),slow:words('Doucement : une note toutes les 20 secondes.','Slow down: one note every 20 seconds.','Langsam: eine Notiz alle 20 Sekunden.','Despacio: una nota cada 20 segundos.','Piano: una nota ogni 20 secondi.','Помедленнее: одна заметка в 20 секунд.')})[k];
 let mapPins=[],mapOff=new Set(saved('vl-map-off',[])),mapView=null,mapAsked=0;
-const mapStaff=()=>state?.user?.role==='admin';
+const mapStaff=()=>adminMode();
 const mapVersion=5;
 async function mapPage(goal=0){
+ if(!hasGameMap()){location.hash='creations';return}
+ if(directoryGame!=='gta6')goal=0;
+ if(!goal&&directoryGame&&directoryGame!=='gta6'){modLook.kind='map';modLook.show='online';modLook.q='';return modsPage()}
  openShelf('map');const page=$('explore');page.dataset.drawn='map '+locale;
  const wrap=el('div','','map-page'),side=el('aside','','map-side'),box=el('div','','map-box'),sheet=el('div','','map-sheet'),img=new Image(),layer=el('div','','map-layer'),card=el('div','','map-card'),zoom=el('div','','map-zoom'),hint=el('div',pw_('pick'),'map-hint'),find=el('input'),list=el('div','','map-kinds'),results=el('div','','map-results');
  card.hidden=hint.hidden=true;img.src='/vl-map.jpeg?v='+mapVersion;img.alt='';img.draggable=false;sheet.append(img);if(!img.complete){const ring=loading();ring.classList.add('over');box.append(ring);img.onload=()=>ring.remove();img.onerror=()=>{ring.replaceChildren(el('b',words('La carte n’a pas pu charger.','The map could not load.','Die Karte konnte nicht geladen werden.','No se pudo cargar el mapa.','Impossibile caricare la mappa.','Не удалось загрузить карту.')))}}box.append(sheet,layer,hint,card,zoom);
@@ -4850,7 +5315,7 @@ async function mapPage(goal=0){
    card.append(el('small','x '+p.x+' · y '+p.y,'map-xy'));
    if(!known&&!p.ok&&mapStaff())acts.append(button(pw_('ok'),()=>send({op:'ok',id:p.id}),'primary'));
    acts.append(ico(pw_('copy'),'copy',()=>copy(p.x+', '+p.y)));if(!known){acts.append(ico(pw_('link'),'link',()=>copy(location.origin+'/visocial#map/'+p.id)));
-     if(state.user&&(p.uid===state.user.id||state.moderate))acts.append(ico(t('Supprimer'),'remove',()=>confirm(t('Supprimer')+' ?')&&send({op:'drop',id:p.id})));
+     if(state.user&&(p.uid===state.user.id||isStaff()))acts.append(ico(t('Supprimer'),'remove',()=>confirm(t('Supprimer')+' ?')&&send({op:'drop',id:p.id})));
      else if(state.user)acts.append(ico(w('report'),'megaphone',()=>confirm(w('report')+' ?')&&send({op:'report',id:p.id}).then(()=>notify(words('Merci, l’équipe va regarder.','Thanks, the team will look.','Danke, das Team schaut es sich an.','Gracias, el equipo lo revisará.','Grazie, il team controllerà.','Спасибо, команда проверит.')))))}
    card.append(acts);card.hidden=false
  }
@@ -4920,7 +5385,7 @@ async function clipPage(id){
  if(!head){page.replaceChildren(el('p',cw('gone'),'club-empty'));return}
  const back=button('',()=>location.hash='clips','clip-back'),left=el('div','','clip-main'),right=el('aside','','clip-talk'),v=filmNode(mediaBase+'image?id='+id,true),who=button('',()=>profile(head.name),'clip-who'),marks=el('div','','reactions'),line=el('div','','clip-line'),said=el('div','','clip-said'),count=el('h2');
  back.append(icon('back'),el('span',cw('title')));who.append(avatar(head.name,false),el('b',head.name),el('time',shortTime(head.ts)));paintReactions(marks,head,'clips');line.append(marks);
- const mine=m=>state.user&&(state.user.id===m.uid||state.moderate),drop=(m,then)=>ico('Supprimer','remove',async()=>{if(!confirm(t('Supprimer')+' ?'))return;await api('remove',{room:'clips',id:m.id});then()});
+ const mine=m=>state.user&&(state.user.id===m.uid||isStaff()),drop=(m,then)=>ico('Supprimer','remove',async()=>{if(!confirm(t('Supprimer')+' ?'))return;await api('remove',{room:'clips',id:m.id});then()});
  if(mine(head))line.append(drop(head,()=>location.hash='clips'));
  left.append(v,el('h1',head.title));if(head.body){const p=el('p');rich(p,head.body);left.append(p)}left.append(who,line);
  const draw=rows=>{
@@ -5016,7 +5481,7 @@ const folderWords={ask:()=>words('VI-Engine n’est pas sur ce PC. Choisis le do
 const serverWords={go:()=>words('Installer dans mon serveur','Install in my server','In meinen Server installieren','Instalar en mi servidor','Installa nel mio server','Установить на мой сервер'),where:()=>words('Choisir un autre serveur','Choose another server','Anderen Server wählen','Elegir otro servidor','Scegli un altro server','Выбрать другой сервер'),
  done:x=>words('Installé dans resources : '+x+'. Redémarre le serveur, ou tape « ensure '+x.split(', ')[0]+' » dans sa console.','Installed in resources: '+x+'. Restart the server, or type “ensure '+x.split(', ')[0]+'” in its console.','In resources installiert: '+x+'. Starte den Server neu oder gib „ensure '+x.split(', ')[0]+'“ in seine Konsole ein.','Instalado en resources: '+x+'. Reinicia el servidor o escribe «ensure '+x.split(', ')[0]+'» en su consola.','Installato in resources: '+x+'. Riavvia il server o scrivi «ensure '+x.split(', ')[0]+'» nella sua console.','Установлено в resources: '+x+'. Перезапусти сервер или введи «ensure '+x.split(', ')[0]+'» в его консоли.'),
  help:()=>words('L’application VIceLink le met toute seule dans resources et ajoute sa ligne « ensure » à server.cfg (une copie est gardée). Tu peux aussi le télécharger.','The VIceLink app puts it in resources by itself and adds its “ensure” line to server.cfg (a copy is kept). You can also download it.','Die VIceLink-App legt es selbst in resources ab und ergänzt die „ensure“-Zeile in server.cfg (eine Kopie bleibt). Du kannst es auch herunterladen.','La app de VIceLink lo pone sola en resources y añade su línea «ensure» a server.cfg (se guarda una copia). También puedes descargarlo.','L’app VIceLink lo mette da sola in resources e aggiunge la riga «ensure» a server.cfg (ne resta una copia). Puoi anche scaricarlo.','Приложение VIceLink само положит его в resources и добавит строку «ensure» в server.cfg (копия сохраняется). Можно и просто скачать.'),
- noserver:()=>words('Ce dossier n’est pas celui d’un serveur VIceLink : il faut celui de « Launch Server.exe ».','This is not a VIceLink server’s folder: choose the one with “Launch Server.exe”.','Das ist kein VIMP-Serverordner: Wähle den mit „Launch Server.exe“.','Esta carpeta no es de un servidor VIceLink: elige la de «Launch Server.exe».','Questa cartella non è di un server VIceLink: scegli quella con «Launch Server.exe».','Это не папка сервера VIceLink: нужна та, где «Launch Server.exe».'),
+ noserver:()=>words('Ce dossier n’est pas celui d’un serveur VIceLink : il faut celui de « Launch Server.exe ».','This is not a VIceLink server’s folder: choose the one with “Launch Server.exe”.','Das ist kein VIceLink-Serverordner: Wähle den mit „Launch Server.exe“.','Esta carpeta no es de un servidor VIceLink: elige la de «Launch Server.exe».','Questa cartella non è di un server VIceLink: scegli quella con «Launch Server.exe».','Это не папка сервера VIceLink: нужна та, где «Launch Server.exe».'),
  noscript:()=>words('Ce fichier ne contient pas de ressource de serveur (fxmanifest.lua).','This file holds no server resource (fxmanifest.lua).','Diese Datei enthält keine Server-Ressource (fxmanifest.lua).','Este archivo no contiene un recurso de servidor (fxmanifest.lua).','Questo file non contiene una risorsa server (fxmanifest.lua).','В файле нет ресурса сервера (fxmanifest.lua).'),
  taken:()=>words('Une ressource du même nom est déjà dans ton serveur, installée à la main : elle n’a pas été touchée.','A resource with the same name is already in your server, put there by hand: it was left as it is.','Eine gleichnamige Ressource liegt schon von Hand im Server: Sie blieb unverändert.','Ya hay un recurso con ese nombre puesto a mano en tu servidor: no se ha tocado.','C’è già una risorsa con lo stesso nome messa a mano nel server: non è stata toccata.','На сервере уже есть ресурс с таким именем, добавленный вручную: он не изменён.')};
 const modBad={net:'badNet',sum:'badSum',zip:'badZip',none:'badZip',library:'badLib',virus:'badVirus',game:'badGame',engine:'badEngine',disk:'badDisk',save:'badSave',twice:'badDisk',gone:'badDisk'};
@@ -5102,24 +5567,25 @@ async function modZip(file,list=[file]){
 const modPicture=m=>'url("'+(m.picture?mediaBase+'mod-picture?id='+m.id+'&v='+m.ts:picFile(m.drawing||pictureOf(m.name)))+'")';
 function modsPage(){
  openShelf('mods');const page=$('explore');
- if(modLook.show==='game'&&!modGame.there)modLook.show='online';
- const mark='mods '+locale+' '+modLook.show+' '+(state.mods?.waiting||0)+' '+(state.mods?.news||0)+' '+isStaff();
+ if(modLook.show==='game'&&(!modGame.there||directoryGame&&directoryGame!=='gta6'))modLook.show='online';
+ const maps=location.hash==='#map';if(!maps&&$('explore').dataset.drawn?.startsWith('mods maps '))modLook.kind='';
+ const mark='mods '+(maps?'maps ':'')+directoryGame+' '+locale+' '+modLook.show+' '+(state.mods?.waiting||0)+' '+(state.mods?.news||0)+' '+isStaff();
  if(page.dataset.drawn!==mark){
    page.dataset.drawn=mark;page.dataset.game=String(modGame.there);
-   const hero=el('div','','club-hero mods-hero'),text=el('div'),send=button('',()=>state.user?modForm():auth(true),'primary');send.append(icon('plus'),el('span',mw('send')));text.append(el('h1',mw('title')),el('p',mw('text')),send);hero.append(text);
+   const hero=el('div','','club-hero mods-hero'),text=el('div'),send=button('',()=>state.user?modForm():auth(true),'primary');send.append(icon('plus'),el('span',mw('send')));text.append(el('h1',(directoryGames[directoryGame]||gameAll())+' · '+(maps?pw_('title'):mw('title'))),el('p',mw('text')),send);hero.append(text);
    const bar=el('div','','club-filters'),find=el('label','','search'),q=el('input'),sort=el('select'),kinds=el('div','','choices'),views=el('div','','choices');
    q.type='search';q.maxLength=40;q.placeholder=mw('search');q.setAttribute('aria-label',mw('search'));q.value=modLook.q;q.oninput=()=>{clearTimeout(modTimer);modTimer=setTimeout(()=>{modLook.q=q.value.trim();modList()},250)};find.append(icon('search'),q);
    sort.append(new Option(mw('recent'),'new'),new Option(mw('top'),'top'));sort.value=modLook.sort;sort.setAttribute('aria-label',mw('recent'));sort.onchange=()=>{modLook.sort=sort.value;modList()};
    for(const [id,label] of [['',mw('all')],...Object.keys(modKinds).map(k=>[k,modKind(k)])]){const b=button('',()=>{modLook.kind=id;for(const o of kinds.children)o.setAttribute('aria-pressed',String(o===b));modList()});b.textContent=label;b.setAttribute('aria-pressed',String(modLook.kind===id));kinds.append(b)}
-   if(state.user||modGame.there)for(const [id,label,n] of [['online','public',0],...(modGame.there?[['game','inGame',0]]:[]),...(state.user?[['mine','mine',state.mods?.news]]:[]),...(isStaff()?[['waiting','toCheck',state.mods?.waiting]]:[])]){const b=button('',()=>{modLook.show=id;modsPage()});b.append(mw(label));if(n)b.append(badge(n));b.setAttribute('aria-pressed',String(modLook.show===id));views.append(b)}
-   views.classList.add('mod-views');bar.append(...(views.children.length?[views]:[]),...(modLook.show==='online'?[find,sort,kinds]:[]));
+   if(state.user||modGame.there)for(const [id,label,n] of [['online','public',0],...(modGame.there&&(!directoryGame||directoryGame==='gta6')?[['game','inGame',0]]:[]),...(state.user?[['mine','mine',state.mods?.news]]:[]),...(isStaff()?[['waiting','toCheck',state.mods?.waiting]]:[])]){const b=button('',()=>{modLook.show=id;modsPage()});b.append(mw(label));if(n)b.append(badge(n));b.setAttribute('aria-pressed',String(modLook.show===id));views.append(b)}
+   views.classList.add('mod-views');bar.append(...(!maps&&views.children.length?[views]:[]),...(modLook.show==='online'?[find,sort,...(maps?[]:[kinds])]:[]));
    const grid=el('div','','club-grid');grid.id='modGrid';page.replaceChildren(hero,bar,grid)
  }
  page.prepend(voiceBar);modList();rooms()
 }
 function modCard(m){
  const card=el('article','','club-card mod-card'),art=el('div','','club-art'),body=el('div','','club-body'),line=el('div','','club-line');
- art.style.backgroundImage=modPicture(m);art.append(el('span',modKind(m.kind),'club-tag'));if(m.status!=='online')art.append(el('span',mw(m.status),'club-tag mod-'+m.status));
+ art.style.backgroundImage=modPicture(m);art.append(el('span',(directoryGames[m.game]||'GTA VI')+' · '+modKind(m.kind),'club-tag'));if(m.status!=='online')art.append(el('span',mw(m.status),'club-tag mod-'+m.status));
  const got=el('span','↓ '+m.downloads.toLocaleString(locale));got.title=m.downloads.toLocaleString(locale)+' '+mw('downloads');line.append(el('span','v'+m.version),...(m.size?[el('span',sizeText(m.size))]:[]),...(m.status==='online'?[got]:[]));
  // The tile opens the mod; only the buttons do something else.
  const title=el('h3'),name=button(m.name,()=>modDetail(m));title.append(name);card.onclick=e=>{if(!e.target.closest('button,a,input'))modDetail(m)};
@@ -5130,10 +5596,10 @@ async function modList(next=false){
  const grid=$('modGrid'),serial=++modSerial;if(!grid)return;
  if(modLook.show==='game')return modInGame(grid);
  modLook.from=next?modLook.from+24:0;const {show:view,...rest}=modLook;
- const {list,more}=await listOf(grid,modList,api('mods?'+new URLSearchParams({show:view,...rest})));
+ const {list,more}=await listOf(grid,modList,api('mods?'+new URLSearchParams({...rest,show:view,game:directoryGame})));
  if(serial!==modSerial||exploring!=='mods')return;
  grid.querySelector('.club-more')?.remove();if(!next){grid.replaceChildren();shelfPics=new Set(['workshop'])}
- for(const m of list){if(!m.picture)m.drawing=freePicture(pictureNo(m.name),shelfPics);grid.append(modCard(m))}
+ for(const m of list){if(directoryGame&&(m.game||'gta6')!==directoryGame)continue;if(!m.picture)m.drawing=freePicture(pictureNo(m.name),shelfPics);grid.append(modCard(m))}
  if(!grid.children.length)grid.append(el('p',mw('none'),'club-empty'));
  if(more){const b=button('',()=>modList(true),'club-more');b.textContent=w('more');grid.append(b)}
  if(view==='mine'&&state.mods)state.mods.news=0
@@ -5158,21 +5624,22 @@ function modShots(m,own){
  return box.children.length?box:''
 }
 // Choose the mods this one needs, among the published ones. `save` gets the new list.
-function needPicker(m,list,save){
+function needPicker(m,list,save,game){
  const box=el('div','','mod-needs'),row=el('div','','mod-need-list'),q=el('input'),found=el('div','','mod-need-list'),find=el('label','','search');let timer,serial=0;
  const tile=(n,action)=>{const b=button('',action),pic=el('i');pic.style.backgroundImage=modPicture(n);b.type='button';b.append(pic,el('span',n.name));return b};
  const paint=()=>{row.replaceChildren(...list.map(n=>{const b=tile(n,()=>{list.splice(list.indexOf(n),1);paint();save(list)});b.append(icon('remove'));b.title=w('clear');return b}));row.hidden=!list.length};
  const look=async()=>{const s=++serial,text=q.value.trim();if(!text){found.replaceChildren();return}
-   const got=(await api('mods?'+new URLSearchParams({q:text}))).list.filter(x=>x.id!==m?.id&&!list.some(o=>o.id===x.id)).slice(0,6);if(s!==serial)return;
+   const got=(await api('mods?'+new URLSearchParams({game:game?.value||m?.game||'gta6',q:text}))).list.filter(x=>x.id!==m?.id&&!list.some(o=>o.id===x.id)).slice(0,6);if(s!==serial)return;
    found.replaceChildren(...(got.length?got.map(n=>tile(n,()=>{if(list.length>=8)return;list.push({...n,direct:true});q.value='';found.replaceChildren();paint();save(list)})):[el('p',mw('none'),'club-note')]))};
  q.type='search';q.maxLength=40;q.placeholder=needWords.add();q.setAttribute('aria-label',needWords.add());q.oninput=()=>{clearTimeout(timer);timer=setTimeout(look,250)};q.onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};find.append(icon('search'),q);
+ if(game)game.onchange=()=>{serial++;needsReset()};function needsReset(){list.length=0;q.value='';found.replaceChildren();paint()}
  paint();box.append(row,find,found,el('p',needWords.text(),'club-note'));return box
 }
 function modNeeds(m,own){
  const change=m.status!=='refused'&&(own||isStaff()),box=el('section','','mod-need-box'),list=(m.needs||[]).filter(n=>n.direct);if(!change&&!list.length)return '';
  box.append(el('b',needWords.title()));
  if(change)box.append(needPicker(m,list,async now=>{const r=await api('mod',{op:'needs',id:m.id,needs:now.map(n=>n.id)});m.needs=r.needs;if(exploring==='mods')modList()}));
- else{const row=el('div','','mod-need-list');for(const n of list){const b=button('',async()=>{const full=(await api('mods?'+new URLSearchParams({q:n.name}))).list.find(x=>x.id===n.id);if(full)modDetail(full)}),pic=el('i');pic.style.backgroundImage=modPicture(n);b.append(pic,el('span',n.name));row.append(b)}box.append(row,el('p',needWords.text(),'club-note'))}
+ else{const row=el('div','','mod-need-list');for(const n of list){const b=button('',async()=>{const full=(await api('mods?'+new URLSearchParams({game:m.game||'gta6',q:n.name}))).list.find(x=>x.id===n.id);if(full)modDetail(full)}),pic=el('i');pic.style.backgroundImage=modPicture(n);b.append(pic,el('span',n.name));row.append(b)}box.append(row,el('p',needWords.text(),'club-note'))}
  return box
 }
 function modEdit(m){
@@ -5214,9 +5681,9 @@ function modDetail(m){
  show(mw('title'),page)
 }
 function modForm(old){
- const f=el('form','','club-form'),left=el('div','','club-fields'),right=el('div','','club-side'),data={kind:old?.kind||'mod'};let file,picture,cover,shots=[];const needs=(old?.needs||[]).filter(n=>n.direct);
+ const f=el('form','','club-form'),left=el('div','','club-fields'),right=el('div','','club-side'),data={kind:old?.kind||modLook.kind||'mod'};let file,picture,cover,shots=[];const needs=(old?.needs||[]).filter(n=>n.direct);
  const field=(title,...nodes)=>{const box=el('div','','account-field');box.append(el('b',title),...nodes);return box};
- const name=el('input'),version=el('input'),about=el('textarea'),kinds=el('div','','choices kind'),rights=el('label','','toggle'),ok=el('input'),go=el('button',mw('go'),'primary'),bar=el('progress'),told=el('p','','club-note'),chosen=el('p','','club-note'),view=el('div','','art-view');
+ const game=gameSelect(old?.game||directoryGame||'gta6');game.disabled=!!old;left.append(field(gameTitle(),game));const name=el('input'),version=el('input'),about=el('textarea'),kinds=el('div','','choices kind'),rights=el('label','','toggle'),ok=el('input'),go=el('button',mw('go'),'primary'),bar=el('progress'),told=el('p','','club-note'),chosen=el('p','','club-note'),view=el('div','','art-view');
  name.name='mod';name.required=true;name.minLength=3;name.maxLength=60;name.value=old?.name||'';name.setAttribute('aria-label',w('name'));version.required=true;version.maxLength=20;version.placeholder='1.0';version.setAttribute('aria-label',mw('version'));about.name='about';about.required=true;about.minLength=20;about.maxLength=2000;about.rows=6;about.value=old?.about||'';about.placeholder=mw('aboutPlace');about.setAttribute('aria-label',w('about'));
  // A save: its folder is taken as it is, and only the files of the game's own saves leave (not the player's settings).
  const saveBox=el('div','','account-field'),saveGo=button('',()=>{const i=el('input');i.type='file';i.webkitdirectory=true;i.onchange=async()=>{
@@ -5228,13 +5695,13 @@ function modForm(old){
  const shot=button('',()=>picker(async x=>{try{const made=await shrink(x,1200,420);picture=made.data;cover=made.url;view.style.setProperty('--pic','url("'+cover+'")')}catch{badPic(25)}}));shot.append(icon('image'),mw('picture'));
  const title=el('b');const paintName=()=>{title.textContent=name.value||mw('title');if(!cover)view.style.setProperty('--pic',old?modPicture(old):picUrl(pictureOf(name.value||'mod')))};name.oninput=paintName;paintName();view.append(title);
  ok.type='checkbox';ok.required=true;rights.append(ok,document.createTextNode(mw('rights')));go.type='submit';bar.max=100;bar.value=0;bar.hidden=true;
- left.append(field(w('name'),name),field(mw('version'),version),field(mw('type'),kinds),field(w('about'),about),field(needWords.title(),needPicker(old,needs,()=>{})));const more=button('',()=>pickShots(files=>{shots=files;moreLine.replaceChildren(...files.map(x=>{const i=new Image();i.src=URL.createObjectURL(x);i.alt=x.name;return i}))})),moreLine=el('div','','mod-shots small');more.append(icon('plus'),el('span',shotsText()));right.append(view,shot,more,moreLine,field(mw('file'),saveBox,pick,chosen),rights,bar,told,go);f.append(left,right);
+ left.append(field(w('name'),name),field(mw('version'),version),field(mw('type'),kinds),field(w('about'),about),field(needWords.title(),needPicker(old,needs,()=>{},game)));const more=button('',()=>pickShots(files=>{shots=files;moreLine.replaceChildren(...files.map(x=>{const i=new Image();i.src=URL.createObjectURL(x);i.alt=x.name;return i}))})),moreLine=el('div','','mod-shots small');more.append(icon('plus'),el('span',shotsText()));right.append(view,shot,more,moreLine,field(mw('file'),saveBox,pick,chosen),rights,bar,told,go);f.append(left,right);
  f.onsubmit=async e=>{
    e.preventDefault();if(!file)return notify(mw('choose'));
    go.disabled=pick.disabled=true;bar.hidden=false;
    try{
      const safe=file.name.normalize('NFKD').replace(/[^\w .()+-]/g,'').replace(/\.zip$/i,'').replace(/\.{2,}/g,'.').trim().slice(0,70)||'mod';
-     const {id,part}=await api('mod',{op:'send',name:name.value.trim(),version:version.value.trim(),kind:data.kind,about:about.value.trim(),size:file.size,file:safe+'.zip',rights:ok.checked,...(picture?{picture}:{}),...(old?{replaces:old.id}:{})});
+     const {id,part}=await api('mod',{op:'send',game:game.value,name:name.value.trim(),version:version.value.trim(),kind:data.kind,about:about.value.trim(),size:file.size,file:safe+'.zip',rights:ok.checked,...(picture?{picture}:{}),...(old?{replaces:old.id}:{})});
      await sendShots(id,shots);if(needs.length)await api('mod',{op:'needs',id,needs:needs.map(n=>n.id)});
      for(let at=0;at<file.size;at+=part){
        if(!f.isConnected)return;   // the window was closed: the site forgets the piece
@@ -5336,6 +5803,7 @@ async function init(){
      // (In the application the keys come through appMessage: once, not twice.)
      if(action==='KEY'&&id==='1'&&!desktopApp){if(!joined)return bridge.postMessage('MIC\t2');$('mic').click();return setTimeout(()=>bridge.postMessage('MIC\t'+Number(!stream?.getAudioTracks()[0]?.enabled)),50)}
      if(action==='SHOT')return shotPage(id);
+     if(action==='OVER'){overExe(id);return}
      if(action==='GAME'){gameRuns(id);return}
      if(action==='GAMEICON'){gameIcon(id,nonce);return}
      if(action==='LOOK'){viTheme.wear(id);if(['vice','ocean'].includes(state?.user?.ui?.theme??'vice'))applyLook();else viTheme.off();return}
@@ -5487,7 +5955,7 @@ let tabs=null,tabOn=0,tabsDrawn='',webAt='',tabDrag=-1;
 const clubHome=c=>(state.access.includes(lastRoom.get(c.id))?lastRoom.get(c.id):(c.rooms.find(r=>!r.cap)||c.rooms[0])?.id)||'explore';
 const isPage=h=>typeof h==='string'&&/^[\w-]{1,60}(\/\d{1,12})?$/.test(h)&&!/^web\//.test(h);
 // Not the channels of a place this account is not in, left there by another account on the same device.
-const mayTab=h=>{const page=h.split('/')[0];return ['messages','explore','creations','play','lobbies','map'].includes(page)||state.access.includes(page)&&(!!clubIn(page)||inHome())};
+const mayTab=h=>{const page=h.split('/')[0];return ['messages','explore','library','creations','play','lobbies','map'].includes(page)||state.access.includes(page)&&(!!clubIn(page)||inHome())};
 const isSite=url=>typeof url==='string'&&/^https?:\/\/[^\s]+$/i.test(url)&&url.length<4000;
 function keepTabs(){try{localStorage.setItem('vl-tabs-'+(state.user?.id||0),JSON.stringify({on:tabOn,list:tabs.map(x=>x.id?{id:x.id,url:x.url,title:x.title}:{h:x.h})}))}catch{}}
 // Before the first page is shown: the tabs of the last time, unless a link asked for something else.
@@ -5509,7 +5977,7 @@ function atExplore(){
  if(at>=0)tabOn=at;else if(tabs.length===1&&tabs[0].h==='general')tabs[0].h='explore';else if(tabs.length<maxTabs){tabs.unshift({h:'explore'});tabOn=0}
 }
 const tabAddress=x=>x.id?'web/'+x.id:x.h;
-const herePage=()=>exploring==='lobbies'?'lobbies':exploring==='play'?'play':exploring==='map'?'map':exploring==='messages'?'messages'+(dmWith?'/'+dmWith:''):exploring==='clubs'?'explore':exploring==='mods'?'creations':exploring==='clips'?'clips'+(clipOpen?'/'+clipOpen:''):room?room+(topic?'/'+topic:''):'explore';
+const herePage=()=>exploring==='library'?location.hash.slice(1):exploring==='lobbies'?'lobbies':exploring==='play'?'play':exploring==='ports'?'ports':exploring==='map'?'map':exploring==='messages'?'messages'+(dmWith?'/'+dmWith:''):exploring==='clubs'?'explore':exploring==='mods'?(location.hash==='#map'?'map':'creations'):exploring==='clips'?'clips'+(clipOpen?'/'+clipOpen:''):room?room+(topic?'/'+topic:''):'explore';
 function tabFace(x){
  if(x.id){let host='';try{host=new URL(x.url).hostname.replace(/^www\./,'')}catch{}return {name:x.title||host||tw('web'),face:()=>icon('globe'),n:0}}
  const [page,id]=x.h.split('/');
@@ -5517,12 +5985,19 @@ function tabFace(x){
  if(page==='explore')return {name:w('explore'),face:()=>icon('compass'),n:0};
  if(page==='map')return {name:pw_('title'),face:()=>icon('map'),n:0};
  if(page==='play')return {name:sw('title'),face:()=>icon('rack'),n:0};
+ if(page==='ports')return {name:portsName(),face:()=>icon('pad'),n:0};
  if(page==='lobbies')return {name:lw('title'),face:()=>icon('volume'),n:0};
+ if(page==='library')return {name:libraryTitle(),face:()=>icon('pad')};
  if(page==='creations')return {name:mw('title'),face:()=>icon('box'),n:(state.mods?.waiting||0)+(state.mods?.news||0)};
  const club=myClub(clubIn(page));return {name:label(page),face:()=>club?clubIcon(club):icon(state.caps[page]?'volume':'hash'),n:unreadIn(page),ping:pingIn(page),title:club?club.name+' · '+label(page):undefined}
 }
 function drawTabs(){
  const strip=$('tabs');if(!tabs)return;
+ if(!hasGameMap()){
+   for(let i=tabs.length-1;i>=0;i--)if(/^map(?:\/|$)/.test(tabs[i].h||'')){
+     if(i===tabOn)tabs[i].h='creations';else{tabs.splice(i,1);if(i<tabOn)tabOn--}
+   }
+ }
  // The page changed under the current tab. From a site, one goes back to the tab that shows it, or to the last page.
  if(exploring!=='web'){
    const h=herePage();

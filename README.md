@@ -8,7 +8,7 @@ A free social app for players: talk, share your screen and find people to play w
 
 **[VIceLink-Setup.exe](https://github.com/elaaabozak/VIceLink/releases/latest)** for Windows 10 and 11, 64-bit. It installs for your Windows account only and updates itself.
 
-The setup is not signed: Windows may ask you to confirm. SHA-256 of version 1.4.26: `a2c8351c97f8da12d832dab43d193348288c134975c0dcd31a5e6ddda8a8b9e3`
+The setup is not signed: Windows may ask you to confirm. SHA-256 of version 1.5.1: `bcd49196a9995ed05071aa2fb0ace60d40ecae7126958ee6b6f1f13d542cba67`
 
 ## What it does
 
@@ -53,7 +53,7 @@ Copy `config.example.json` to `config.json`.
 | `giphyKey` | Your own Giphy key, for GIFs |
 | `turn`, `turnSecret` | Your own TURN server, for voice through strict networks |
 
-The game map and the lists of game servers are not part of this source.
+The game map, the covers of the games and the lists of game servers are not part of this source.
 
 ### Put it online
 

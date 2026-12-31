@@ -64,13 +64,19 @@ static ULONGLONG gLooked;   // when the splash last looked for a new version, 0:
 static std::wstring gFound;   // a newer version that is not taken yet: the page says it
 static volatile int gTaken;   // what is downloaded of it, in percent
 static NOTIFYICONDATAW gTray{sizeof gTray};
-static bool French(){static bool f=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_FRENCH;return f;}
+// The language of the page once it has said it (kept for the next start), Windows' until then.
+static int gFrench=-1;
+static bool French(){
+    if(gFrench<0){DWORD v=2,n=sizeof v;RegGetValueW(HKEY_CURRENT_USER,kSaved,L"French",RRF_RT_REG_DWORD,nullptr,&v,&n);gFrench=v<2?int(v):PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_FRENCH;}
+    return gFrench==1;
+}
 static const wchar_t* T(const wchar_t* en,const wchar_t* fr){return French()?fr:en;}
 #include "theme_box.inc"
-#include "../src/common/mods.inc"
+#include "mods.inc"
 #include "sound.inc"
 #include <shobjidl.h>
 #include "runner.inc"
+#include "library.inc"
 static int ThemeBox(HWND owner,const wchar_t* text,const wchar_t* title,UINT type){
     const wchar_t* const words[4]={L"OK",T(L"Yes",L"Oui"),T(L"No",L"Non"),T(L"Cancel",L"Annuler")};
     return theme_box::Ask(owner,text,title,type,words);
@@ -155,6 +161,10 @@ static HRESULT Asked(ICoreWebView2WebResourceRequestedEventArgs* a){
     if(!Ours(url)||(how!=L"GET"&&how!=L"HEAD"))return S_OK;
     std::wstring path=url.substr(15);path=path.substr(0,path.find(L'#'));size_t ask=path.find(L'?');std::wstring query=ask==std::wstring::npos?L"":path.substr(ask+1);path=path.substr(0,ask);
     const std::wstring same=L"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin";
+    if(path==L"/app/cover"){
+        auto bytes=library::Cover(Starts(query,L"id=")?query.substr(3):L"");
+        return Reply(a,bytes.data(),bytes.size(),bytes.empty()?404:200,L"Content-Type: image/jpeg\r\n"+same);
+    }
     if(path==L"/app/store"){
         std::string text;bool ok=Starts(query,L"k=")&&Recall(query.substr(2),text);
         return Reply(a,text.data(),text.size(),ok?200:404,L"Content-Type: application/json; charset=utf-8\r\n"+same);
@@ -164,7 +174,7 @@ static HRESULT Asked(ICoreWebView2WebResourceRequestedEventArgs* a){
         HRSRC r=FindResourceW(nullptr,MAKEINTRESOURCEW(c.id),(LPCWSTR)RT_RCDATA);if(!r)return S_OK;
         std::wstring head=std::wstring(L"Content-Type: ")+c.type+L"\r\n"+same;
         // The same rules as on the site (server.mjs).
-        if(path==L"/visocial.html")head+=L"\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: https://*.giphy.com https://i.ytimg.com; media-src 'self' blob:; frame-src https://www.youtube-nocookie.com; connect-src 'self' https://api.giphy.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+        if(path==L"/visocial.html")head+=L"\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data: https://shared.fastly.steamstatic.com https://cdn.akamai.steamstatic.com https://images.gog-statics.com https://static-cdn.jtvnw.net https://*.giphy.com https://i.ytimg.com; media-src 'self' blob:; frame-src https://www.youtube-nocookie.com; connect-src 'self' https://api.giphy.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
             L"\r\nReferrer-Policy: strict-origin-when-cross-origin\r\nPermissions-Policy: microphone=(self), camera=()";
         else if(path==L"/legal.html")head+=L"\r\nContent-Security-Policy: default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'\r\nReferrer-Policy: no-referrer";
         return Reply(a,LockResource(LoadResource(nullptr,r)),SizeofResource(nullptr,r),200,head);
@@ -426,8 +436,9 @@ struct Card{HWND w=nullptr;std::wstring to,title,text;ULONGLONG born=0;bool hot=
 static std::vector<Card*> gCards;
 static const UINT kCardLife=7000;
 static int CardPx(int v){HDC dc=GetDC(nullptr);int d=GetDeviceCaps(dc,LOGPIXELSY);ReleaseDC(nullptr,dc);return MulDiv(v,d,96);}
+static bool GameInFront();
 static void PlaceCards(){
-    MONITORINFO m{sizeof m};POINT zero{};GetMonitorInfoW(MonitorFromPoint(zero,MONITOR_DEFAULTTOPRIMARY),&m);
+    MONITORINFO m{sizeof m};POINT zero{};GetMonitorInfoW(GameInFront()?MonitorFromWindow(GetForegroundWindow(),MONITOR_DEFAULTTOPRIMARY):MonitorFromPoint(zero,MONITOR_DEFAULTTOPRIMARY),&m);
     const int w=CardPx(360),h=CardPx(92),gap=CardPx(12);int y=m.rcWork.bottom-gap-h;
     for(size_t i=gCards.size();i-->0;y-=h+gap){
         // It slides in from the edge during its first instants.
@@ -480,20 +491,23 @@ static LRESULT CALLBACK CardProc(HWND w,UINT m,WPARAM a,LPARAM b){
     }
     return DefWindowProcW(w,m,a,b);
 }
+static bool GameInFront();
 static void Toast(const std::wstring& s){
     // TOAST <page> <title> <text>
     size_t a=s.find(L'\t',6),b=a==std::wstring::npos?a:s.find(L'\t',a+1);if(b==std::wstring::npos||s.size()>600)return;
     if(gTest.empty()){
         if(GetForegroundWindow()==gWnd||(IsWindowVisible(gWnd)&&!IsIconic(gWnd)&&GetAncestor(GetForegroundWindow(),GA_ROOTOWNER)==gWnd))return;
-        QUERY_USER_NOTIFICATION_STATE q{};if(SUCCEEDED(SHQueryUserNotificationState(&q))&&(q==QUNS_BUSY||q==QUNS_RUNNING_D3D_FULL_SCREEN||q==QUNS_PRESENTATION_MODE))return;
+        QUERY_USER_NOTIFICATION_STATE q{};if(SUCCEEDED(SHQueryUserNotificationState(&q))&&(q==QUNS_BUSY||q==QUNS_RUNNING_D3D_FULL_SCREEN||q==QUNS_PRESENTATION_MODE)
+            // An achievement, or the overlay's own notice, shows over a game in a borderless window (30/12/2026, the user).
+            &&!(q==QUNS_BUSY&&!s.compare(0,10,L"TOAST\twon\t")&&GameInFront()))return;
     }
     static const ATOM made=[]{WNDCLASSW c{};c.style=CS_DROPSHADOW;c.lpfnWndProc=CardProc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=L"VIceLinkCard";return RegisterClassW(&c);}();
     if(!made)return;
     while(gCards.size()>=3)CloseCard(gCards.front());
-    Card* c=new Card;c->to=s.substr(6,a-6);c->title=s.substr(a+1,b-a-1);c->text=s.substr(b+1);c->born=GetTickCount64();
+    Card* c=new Card;c->to=s.substr(6,a-6);if(c->to==L"won")c->to.clear();c->title=s.substr(a+1,b-a-1);c->text=s.substr(b+1);c->born=GetTickCount64();
     c->w=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"VIceLinkCard",kName,WS_POPUP,0,0,CardPx(360),CardPx(92),nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!c->w){delete c;return;}
-    SetWindowLongPtrW(c->w,GWLP_USERDATA,(LONG_PTR)c);DWORD round=2;DwmSetWindowAttribute(c->w,33,&round,sizeof round);   // round corners (Windows 11)
+    SetWindowLongPtrW(c->w,GWLP_USERDATA,(LONG_PTR)c);DWORD square=1;DwmSetWindowAttribute(c->w,33,&square,sizeof square);   // square, as in the game
     gCards.push_back(c);PlaceCards();SetTimer(c->w,1,15,nullptr);
 }
 static bool AutoStart(){return RegGetValueW(HKEY_CURRENT_USER,kRun,kName,RRF_RT_REG_SZ,nullptr,nullptr,nullptr)==ERROR_SUCCESS;}
@@ -505,9 +519,11 @@ static void ToggleAutoStart(){
 }
 // Closing the window keeps VIceLink near the clock, unless the person chose otherwise in the options of the page.
 static bool Stay(){DWORD v=1,n=sizeof v;RegGetValueW(HKEY_CURRENT_USER,kSaved,L"Stay",RRF_RT_REG_DWORD,nullptr,&v,&n);return v!=0;}
+static bool KnownGame(const wchar_t* name);static std::wstring GameOn();
 #include "overlay.inc"
 static void OverlayEnd(){over::Close(false);}
 static bool OverlayOn(){return over::open;}
+static bool GameInFront(){return over::Allowed()&&over::Runner(GetForegroundWindow());}
 static void TellSettings(){Tell(std::wstring(L"SETTINGS\t")+(AutoStart()?L"1\t":L"0\t")+(Stay()?L"1\t":L"0\t")+VL_WIDE+(over::Allowed()?L"\t1":L"\t0"));}
 // Keys chosen in the page (1 microphone, 2 sound, 3 leave). Windows keeps them for VIceLink only while a call runs.
 // The sound for the call: "list", "stop", "start<tab>0" (all but VIceLink), "start<tab>PROCESS", "start<tab>window:HANDLE".
@@ -535,6 +551,8 @@ static BOOL CALLBACK SeekTitle(HWND w,LPARAM a){
     if(id==t->id&&IsWindowVisible(w)&&GetWindowTextW(w,s,200)>0&&Starts(Small(s),t->start.c_str())){t->found=true;return FALSE;}
     return TRUE;
 }
+static bool KnownGame(const wchar_t* name){return gGames.count(Small(name))!=0;}
+static std::wstring GameOn(){return gGame;}
 static void SeeGames(){
     if(gGames.empty())return;
     std::wstring found,file;
@@ -591,7 +609,11 @@ static void GameIcon(const std::wstring& key){
 }
 static void Hotkey(const std::wstring& s){
     int id=0;unsigned mods=0,key=0;
-    if(swscanf(s.c_str(),L"HOTKEY\t%d\t%u\t%u",&id,&mods,&key)!=3||id<1||id>3||mods>7||key>254)return;
+    if(swscanf(s.c_str(),L"HOTKEY\t%d\t%u\t%u",&id,&mods,&key)!=3||id<1||id>4||mods>7||key>254)return;
+    if(id==4){
+        if(key&&!(mods&3)&&!((key>=VK_F1&&key<=VK_F24)||key==VK_PAUSE||key==VK_SCROLL||key==VK_INSERT))return;
+        over::End();over::mods=mods;over::vk=key;over::refused=false;over::Look();return;
+    }
     UnregisterHotKey(gWnd,id);
     if(!key)return;
     // A letter alone would be taken away from every program: it needs Ctrl or Alt, or a key such as F9.
@@ -720,6 +742,7 @@ static HRESULT Ready(HRESULT hr,ICoreWebView2Controller* c){
     // Not /api/: its answers, the live news among them, go straight from the site to the page.
     for(const Carried& c:kCarried)gPage->AddWebResourceRequestedFilter((std::wstring(VL_SITE L"")+c.path+L"*").c_str(),COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
     gPage->AddWebResourceRequestedFilter(VL_SITE L"/visocial*",COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    gPage->AddWebResourceRequestedFilter(VL_SITE L"/app/cover*",COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
     gPage->AddWebResourceRequestedFilter(VL_SITE L"/app/store*",COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
     gPage->add_WebResourceRequested(Make<ICoreWebView2WebResourceRequestedEventHandler,ICoreWebView2*,ICoreWebView2WebResourceRequestedEventArgs*>(
         [](ICoreWebView2*,ICoreWebView2WebResourceRequestedEventArgs* a)->HRESULT{return Asked(a);}),&t);
@@ -752,6 +775,12 @@ static HRESULT Ready(HRESULT hr,ICoreWebView2Controller* c){
             LPWSTR p=nullptr,m=nullptr;a->get_Source(&p);if(!Ours(Take(p)))return S_OK;
             if(FAILED(a->TryGetWebMessageAsString(&m)))return S_OK;
             std::wstring s=Take(m);
+            // Signed in: VI-Engine's launcher, when it is open, is told so (the account's public number), and takes it from there.
+            if(Starts(s,L"ACCOUNT\t")){
+                const ULONGLONG id=_wcstoui64(s.c_str()+8,nullptr,10);static const UINT told=RegisterWindowMessageW(L"VIceLinkSignedIn");
+                if(HWND w=id?FindWindowW(L"VILauncher",nullptr):nullptr){DWORD pid=0;GetWindowThreadProcessId(w,&pid);AllowSetForegroundWindow(pid);PostMessageW(w,told,WPARAM(id),0);}
+            }
+            if(Starts(s,L"LANG\t")){const std::wstring code=s.substr(5,8);RegSetKeyValueW(HKEY_CURRENT_USER,kSaved,L"Language",REG_SZ,code.c_str(),DWORD((code.size()+1)*2));DWORD v=s==L"LANG\tfr";if(int(v)!=gFrench){gFrench=int(v);RegSetKeyValueW(HKEY_CURRENT_USER,kSaved,L"French",REG_DWORD,&v,sizeof v);}}
             if(s==L"CALL\t1")gCall=true;
             if(Starts(s,L"SOUND\t"))SoundOrder(s.substr(6));
             if(Starts(s,L"GAMES\t"))TakeGames(s.substr(6));
@@ -768,6 +797,9 @@ static HRESULT Ready(HRESULT hr,ICoreWebView2Controller* c){
             if(s==L"OPTION\tstay\t1"||s==L"OPTION\tstay\t0"){DWORD v=s.back()==L'1';RegSetKeyValueW(HKEY_CURRENT_USER,kSaved,L"Stay",REG_DWORD,&v,sizeof v);TellSettings();}
             if(Starts(s,L"HOTKEY\t"))Hotkey(s);
             if(Starts(s,L"WEB\t"))SiteOrder(s);
+            if(s==L"LIBRARY")library::Scan();
+            if(Starts(s,L"LIBPLAY\t"))Tell(library::Play(s.substr(8))?L"LIBOK":L"LIBFAIL");
+            if(Starts(s,L"LIBPICK\t"))library::Choose(s.substr(8));
             if(s==L"RUNNERS")Tell(runner::List());
             if(s==L"RUNNER\tfind"){static ULONGLONG when=0;if(!when||GetTickCount64()-when>20000){when=GetTickCount64();CloseHandle(CreateThread(nullptr,0,runner::Find,gWnd,0,nullptr));}else Tell(L"RUNNERSFOUND");}
             if(s==L"OPTION\toverlay\t1"||s==L"OPTION\toverlay\t0"){DWORD v=s.back()==L'1';RegSetKeyValueW(HKEY_CURRENT_USER,kSaved,L"Overlay",REG_DWORD,&v,sizeof v);over::Look();TellSettings();}
@@ -867,6 +899,14 @@ static LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b){
     case WM_SOUND:{std::wstring* t=(std::wstring*)b;Tell(*t);delete t;return 0;}
     case WM_APP+2:NoRuntime();return 0;
     case WM_MOD:{std::wstring* t=(std::wstring*)b;Tell(*t);if(t->size()<3||t->back()>L'9'){if(Mods().empty())ports::Follow(ports::Folder());Tell(ModsSay());}delete t;return 0;}
+    case library::Ready:Tell(library::Accept((library::Games*)b));return 0;
+    case library::Pick:{
+        std::wstring tag;
+        if(b)tag.swap(library::pendingTag);
+        else if(a<sizeof(library::keys)/sizeof(*library::keys))tag=library::keys[a];
+        if(!tag.empty()){runner::Pick(w,tag);library::Scan();}
+        return 0;
+    }
     case WM_RUNNER:if(a==2){Tell(ports::Pick(w)?L"MODSET\tfolder":L"MODSET\tnofolder");Tell(ModsSay());return 0;}if(!a)runner::Pick(w);Tell(runner::List());if(a)Tell(L"RUNNERSFOUND");return 0;
     // An invitation opened while VIceLink runs: the other copy hands its code over.
     case WM_COPYDATA:{

@@ -36,16 +36,17 @@ function listZip(path){
   }finally{closeSync(f)}
 }
 
-export default function shelf({sql,folder,check,limit,plain,imageData,staff,note,tell}){
+export default function shelf({sql,directoryGames,folder,check,limit,plain,imageData,staff,note,tell}){
   sql(`CREATE TABLE IF NOT EXISTS mods(id INTEGER PRIMARY KEY AUTOINCREMENT,uid INTEGER NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,version TEXT NOT NULL,about TEXT NOT NULL,
     status TEXT NOT NULL,reason TEXT,replaces INTEGER,mime TEXT,pic BLOB,file TEXT,size INTEGER,got INTEGER DEFAULT 0,sum TEXT,inside TEXT,ts INTEGER,seen INTEGER DEFAULT 1,downloads INTEGER DEFAULT 0,by INTEGER)`).run();
+  if(!sql('PRAGMA table_info(mods)').all().some(c=>c.name==='game'))sql("ALTER TABLE mods ADD COLUMN game TEXT NOT NULL DEFAULT 'gta6'").run();
   sql('CREATE INDEX IF NOT EXISTS mods_public ON mods(status,id)').run();
   sql('CREATE TABLE IF NOT EXISTS mod_shots(id INTEGER PRIMARY KEY AUTOINCREMENT,mod INTEGER NOT NULL,mime TEXT NOT NULL,bytes BLOB NOT NULL)').run();sql('CREATE INDEX IF NOT EXISTS mod_shots_of ON mod_shots(mod)').run();
   // A mod that needs others to work: those are installed with it, first.
   sql('CREATE TABLE IF NOT EXISTS mod_needs(mod INTEGER NOT NULL,need INTEGER NOT NULL,PRIMARY KEY(mod,need))').run();
   const needsOf=id=>sql("SELECT n.need FROM mod_needs n JOIN mods m ON m.id=n.need WHERE n.mod=? AND m.status='online' ORDER BY n.rowid").all(id).map(x=>x.need);
   // Every mod to install before this one, the deepest first; `direct` marks those the author chose.
-  const needed=id=>{const first=needsOf(id),out=[],met=new Set([id]);const go=n=>{if(met.has(n)||met.size>30)return;met.add(n);for(const k of needsOf(n))go(k);const m=row(n);out.push({id:n,name:m.name,version:m.version,sum:m.sum,plays:plays(m),kind:m.kind,serves:m.kind==='server',picture:!!m.pic,ts:m.ts,direct:first.includes(n)})};first.forEach(go);return out};
+  const needed=id=>{const first=needsOf(id),out=[],met=new Set([id]);const go=n=>{if(met.has(n)||met.size>30)return;met.add(n);for(const k of needsOf(n))go(k);const m=row(n);out.push({id:n,name:m.name,version:m.version,sum:m.sum,plays:plays(m),kind:m.kind,serves:m.game==='gta6'&&m.kind==='server',picture:!!m.pic,ts:m.ts,direct:first.includes(n)})};first.forEach(go);return out};
   const shotsOf=id=>sql('SELECT id FROM mod_shots WHERE mod=? ORDER BY id').all(id).map(x=>x.id);
   const dir=join(folder,'mods');mkdirSync(dir,{recursive:true,mode:0o700});
   const at=id=>join(dir,id+'.zip'),row=id=>sql('SELECT * FROM mods WHERE id=?').get(Number(id)||0);
@@ -55,10 +56,10 @@ export default function shelf({sql,folder,check,limit,plain,imageData,staff,note
   for(const n of readdirSync(dir)){const id=parseInt(n);if(!row(id))rmSync(join(dir,n),{force:true})}
   const waiting=()=>sql("SELECT count(*) AS n FROM mods WHERE status='waiting'").get().n;
   // What the app and the launcher can put in the game by themselves: a mod with an .asi or a .dll (src/common/mods.inc).
-  const plays=m=>{if(m.kind==='save')return 'save';if(m.kind==='server')return '';const r=JSON.parse(m.inside||'null')?.risky||[];return r.some(n=>/\.asi$/i.test(n))?'asi':r.some(n=>/\.dll$/i.test(n))?'dll':''};
-  const card=(m,full)=>({id:m.id,name:m.name,kind:m.kind,version:m.version,about:m.about,status:m.status,by:m.author,size:m.size,file:m.file,ts:m.ts,downloads:m.downloads,picture:!!m.picture,shots:shotsOf(m.id),needs:needed(m.id),plays:plays(m),serves:m.kind==='server',...(m.status==='online'?{sum:m.sum}:{}),
+  const plays=m=>{if(m.game!=='gta6')return '';if(m.kind==='save')return 'save';if(m.kind==='server')return '';const r=JSON.parse(m.inside||'null')?.risky||[];return r.some(n=>/\.asi$/i.test(n))?'asi':r.some(n=>/\.dll$/i.test(n))?'dll':''};
+  const card=(m,full)=>({id:m.id,game:m.game,name:m.name,kind:m.kind,version:m.version,about:m.about,status:m.status,by:m.author,size:m.size,file:m.file,ts:m.ts,downloads:m.downloads,picture:!!m.picture,shots:shotsOf(m.id),needs:needed(m.id),plays:plays(m),serves:m.game==='gta6'&&m.kind==='server',...(m.status==='online'?{sum:m.sum}:{}),
     ...(full?{reason:m.reason,sum:m.sum,replaces:m.replaces,inside:JSON.parse(m.inside||'null')}:{})});
-  const columns='m.id,m.uid,m.name,m.kind,m.version,m.about,m.status,m.reason,m.replaces,m.size,m.file,m.ts,m.downloads,m.sum,m.inside,m.pic IS NOT NULL AS picture,u.name AS author';
+  const columns='m.id,m.game,m.uid,m.name,m.kind,m.version,m.about,m.status,m.reason,m.replaces,m.size,m.file,m.ts,m.downloads,m.sum,m.inside,m.pic IS NOT NULL AS picture,u.name AS author';
   const visible=(user,m)=>m&&(m.status==='online'||!!user&&(m.uid===user.id||staff(user)&&m.status==='waiting'));
   return {
     waiting,
@@ -66,18 +67,18 @@ export default function shelf({sql,folder,check,limit,plain,imageData,staff,note
     // Everything of an account that closes.
     forget(uid){for(const m of sql('SELECT id FROM mods WHERE uid=?').all(uid))drop(m.id)},
     list(user,params){
-      const what=params.get('show')||'online',kind=params.get('kind')||'',q=(params.get('q')||'').trim().slice(0,40),from=Number(params.get('from')||0);
+      const game=params.get('game')??'gta6',what=params.get('show')||'online',kind=params.get('kind')||'',q=(params.get('q')||'').trim().slice(0,40),from=Number(params.get('from')||0);
       check(Number.isSafeInteger(from)&&from>=0&&(!kind||kinds.includes(kind)));
       if(what==='mine'){
-        check(user,401);sql('UPDATE mods SET seen=1 WHERE uid=?').run(user.id);
-        return {list:sql(`SELECT ${columns} FROM mods m JOIN users u ON u.id=m.uid WHERE m.uid=? AND m.status<>'sending' ORDER BY m.id DESC`).all(user.id).map(m=>card(m,true)),more:false};
+        check(user,401);sql('UPDATE mods SET seen=1 WHERE uid=? AND (?=\'\' OR game=?)').run(user.id,game,game);
+        return {list:sql(`SELECT ${columns} FROM mods m JOIN users u ON u.id=m.uid WHERE m.uid=? AND (?='' OR m.game=?) AND m.status<>'sending' ORDER BY m.id DESC`).all(user.id,game,game).map(m=>card(m,true)),more:false};
       }
       if(what==='waiting'){
         check(user&&staff(user),403);
-        return {list:sql(`SELECT ${columns} FROM mods m JOIN users u ON u.id=m.uid WHERE m.status='waiting' ORDER BY m.id LIMIT 50`).all().map(m=>card(m,true)),more:false};
+        return {list:sql(`SELECT ${columns} FROM mods m JOIN users u ON u.id=m.uid WHERE m.status='waiting' AND (?='' OR m.game=?) ORDER BY m.id LIMIT 50`).all(game,game).map(m=>card(m,true)),more:false};
       }
-      const rows=sql(`SELECT ${columns} FROM mods m JOIN users u ON u.id=m.uid WHERE m.status='online' AND (?='' OR m.kind=?) AND (?='' OR instr(lower(m.name||' '||m.about||' '||u.name),lower(?))>0)
-        ORDER BY ${params.get('sort')==='top'?'m.downloads DESC,m.ts DESC':'m.ts DESC'} LIMIT 25 OFFSET ?`).all(kind,kind,q,q,from);
+      const rows=sql(`SELECT ${columns} FROM mods m JOIN users u ON u.id=m.uid WHERE m.status='online' AND (?='' OR m.game=?) AND (?='' OR m.kind=?) AND (?='' OR instr(lower(m.name||' '||m.about||' '||u.name),lower(?))>0)
+        ORDER BY ${params.get('sort')==='top'?'m.downloads DESC,m.ts DESC':'m.ts DESC'} LIMIT 25 OFFSET ?`).all(game,game,kind,kind,q,q,from);
       return {list:rows.slice(0,24).map(m=>card(m,false)),more:rows.length>24};
     },
     // The pictures that show the mod, beside its cover: 8 at most.
@@ -101,15 +102,15 @@ export default function shelf({sql,folder,check,limit,plain,imageData,staff,note
         check(kinds.includes(kind)&&plain(about,2000,20)&&body.rights===true&&Number.isSafeInteger(size)&&size>=22);
         check(size<=MOST,413);
         check(typeof file==='string'&&/^[\w .()+-]{1,80}\.zip$/i.test(file)&&!file.includes('..'));
-        const old=body.replaces===undefined?null:row(body.replaces);
-        check(body.replaces===undefined||old&&old.uid===user.id&&old.status==='online',404);
+        const game=body.game??'gta6';check(directoryGames.has(game));const old=body.replaces===undefined?null:row(body.replaces);
+        check(body.replaces===undefined||old&&old.game===game&&old.uid===user.id&&old.status==='online',404);
         check(sql("SELECT count(*) AS n FROM mods WHERE uid=? AND status='waiting'").get(user.id).n<3,409);
         check(sql('SELECT count(*) AS n FROM mods WHERE uid=?').get(user.id).n<40,409);
         check(sql('SELECT coalesce(sum(size),0) AS n FROM mods').get().n+size<=TOTAL,507);
         const pic=body.picture?imageData(body.picture,2097152):null;
         for(const x of sql("SELECT id FROM mods WHERE uid=? AND status='sending'").all(user.id))drop(x.id);
-        const id=Number(sql("INSERT INTO mods(uid,name,kind,version,about,status,replaces,mime,pic,file,size,ts) VALUES(?,?,?,?,?,'sending',?,?,?,?,?,?)")
-          .run(user.id,name,kind,version,about.trim(),old?.id??null,pic?.mime??null,pic?.bytes??null,file,size,Date.now()).lastInsertRowid);
+        const id=Number(sql("INSERT INTO mods(uid,name,kind,version,about,status,replaces,mime,pic,file,size,ts,game) VALUES(?,?,?,?,?,'sending',?,?,?,?,?,?,?)")
+          .run(user.id,name,kind,version,about.trim(),old?.id??null,pic?.mime??null,pic?.bytes??null,file,size,Date.now(),game).lastInsertRowid);
         return {id,part:PART};
       }
       check(m,404);
@@ -128,7 +129,7 @@ export default function shelf({sql,folder,check,limit,plain,imageData,staff,note
       }
       if(op==='needs'){
         check(m.uid===user.id||staff(user),403);check(m.status!=='refused',409);limit('modneeds'+user.id,60,3600000);const {needs}=body;
-        check(Array.isArray(needs)&&needs.length<=8&&new Set(needs).size===needs.length&&needs.every(n=>Number.isSafeInteger(n)&&n!==m.id&&row(n)?.status==='online'));
+        check(Array.isArray(needs)&&needs.length<=8&&new Set(needs).size===needs.length&&needs.every(n=>Number.isSafeInteger(n)&&n!==m.id&&row(n)?.status==='online'&&row(n).game===m.game));
         sql('DELETE FROM mod_needs WHERE mod=?').run(m.id);for(const n of needs)sql('INSERT INTO mod_needs(mod,need) VALUES(?,?)').run(m.id,n);
         if(m.uid!==user.id)note(user,'Mods requis changés',m.name);return {needs:needed(m.id)};
       }

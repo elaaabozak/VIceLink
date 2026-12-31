@@ -60,7 +60,7 @@ function choose(n){
 function back(){
   if(help)return help.close?help.close():hint(false);if(board)return write(null);
   const menu=[...document.querySelectorAll('.our-menu')].find(seen),dialog=[...document.querySelectorAll('dialog[open]')].at(-1);
-  if(menu||!dialog){const e=new KeyboardEvent('keydown',{key:'Escape',code:'Escape',keyCode:27,bubbles:true,cancelable:true});(menu||document.activeElement||document.body).dispatchEvent(e);if(menu&&menu.isConnected&&menu.matches(':popover-open'))menu.hidePopover();if(!menu&&!e.defaultPrevented&&history.length>1)history.back()}
+  if(menu||!dialog){const e=new KeyboardEvent('keydown',{key:'Escape',code:'Escape',keyCode:27,bubbles:true,cancelable:true});(menu||document.activeElement||document.body).dispatchEvent(e);if(menu&&menu.isConnected&&menu.matches(':popover-open'))menu.hidePopover();if(!menu&&!e.defaultPrevented&&history.length>1&&!document.documentElement.classList.contains('in-game'))history.back()}
   else{const e=new Event('cancel',{cancelable:true});if(dialog.dispatchEvent(e))dialog.close()}
   setTimeout(()=>wear(first()),220)
 }
@@ -119,8 +119,6 @@ function poll(){
     const [x,y]=[p.axes[0]||0,p.axes[1]||0];if(Math.hypot(x,y)>.6){const i=Math.abs(x)>Math.abs(y)?(x>0?15:14):(y>0?13:12);is[i]=true}
     is.forEach((d,i)=>{const k=p.index+'-'+i,arrow=i>=12&&i<=15||board&&(i===2||i===4||i===5);
       if(d&&!was[i]){pad=p;lastUse=now;const fresh=!used;use(true);held.set(k,now+340);if(fresh&&i>=12&&i<=15&&(!box||!seen(box)))return wear(first());
-        // Over the game the launcher itself takes "back" to return to it.
-        if(i===1&&document.documentElement.classList.contains('in-game')&&!board&&!help&&layer()===document.body)return;
         (board&&typeActs[i]||(board&&(i===6||i===7||i===8||i===11)?()=>{}:acts[i]))?.()}
       else if(d&&arrow&&now>=(held.get(k)||Infinity)){held.set(k,now+110);(board&&typeActs[i]||acts[i])()}
       else if(!d)held.delete(k)});

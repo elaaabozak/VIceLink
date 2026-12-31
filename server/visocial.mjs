@@ -186,8 +186,8 @@ function admin(body){
     c.homeTheme=v?{base:v.base,accent:v.accent,light:v.light,dim:v.dim,force:v.force,ground:fresh?pic?Date.now():0:c.homeTheme?.ground||0}:null;
   }else if(op==='homeCard'){
     // The official community's card, with the same choices as any other (30/12/2026, the user): line, theme, colour, flags.
-    const {about,kind,color,flags=''}=clubFields({role:'admin'},{name:'x x',about:body.about,kind:body.kind,color:body.color,flags:body.flags,public:true,invites:true},null);
-    c.homeCard={about,kind,color,flags:flags.length?flags.split(','):[]};
+    const {about,kind,color,flags='',game}=clubFields({role:'admin'},{game:body.game??c.homeCard?.game??'global',name:'x x',about:body.about,kind:body.kind,color:body.color,flags:body.flags,public:true,invites:true},null);
+    c.homeCard={game,about,kind,color,flags:flags.length?flags.split(','):[]};
   }else if(op==='homeName'){
     // The name shown for the official community. Empty: its first one.
     check(plain(body.name??'',40,0)&&!(body.name||'').includes('\n')&&(!body.name?.trim()||body.name.trim().length>1));c.homeName=(body.name||'').trim();
@@ -339,23 +339,36 @@ async function handPlayers(address){
   })().catch(()=>null);
   if(handSeen.size>300)handSeen.clear();handSeen.set(address,{value,until:Date.now()+60000});return value;
 }
+// Native servers are listed only by the authenticated master. Keep old submissions intact.
+function nativeHand({game,app}){
+  return (game||'gta6')==='gta6' && /^(?:vice[\s-]*link|vi[\s-]*engine)?$/i.test((app||'').trim());
+}
 async function handList(user){
-  const boss=!!user&&staff(user),rows=sql('SELECT h.*,u.name AS by FROM hand_servers h JOIN users u ON u.id=h.uid ORDER BY h.ok,h.ts DESC').all().filter(r=>r.ok||boss||r.uid===user?.id).slice(0,200);
-  return Promise.all(rows.map(async r=>({id:r.id,name:r.name,address:r.address,app:r.app,description:r.about,link:r.link,ok:!!r.ok,by:r.by,mine:boss||r.uid===user?.id,...r.ok?await handPlayers(r.address):null})));
+  const boss=!!user&&staff(user),rows=sql('SELECT h.*,u.name AS by FROM hand_servers h JOIN users u ON u.id=h.uid ORDER BY h.ok,h.ts DESC').all().filter(r=>!nativeHand(r)&&(r.ok||boss||r.uid===user?.id)).slice(0,200);
+  return Promise.all(rows.map(async r=>({id:r.id,name:r.name,address:r.address,game:r.game,app:r.app,description:r.about,link:r.link,ok:!!r.ok,by:r.by,mine:boss||r.uid===user?.id,...r.ok&&r.game==='gta6'?await handPlayers(r.address):null})));
+}
+const directoryGames=new Set(['gta6','minecraft','rust','valheim','terraria','cs2','gmod','palworld','ark','zomboid']);
+for(const at of ['./vl-catalog.js','./www/vl-catalog.js','../site/vl-catalog.js']){
+  try{
+    const rows=JSON.parse(readFileSync(new URL(at,import.meta.url),'utf8').split('globalThis.vlCatalogue=')[1].split(/;\r?\nglobalThis\.vlGog=/)[0]);
+    for(const [id] of rows)directoryGames.add(id);
+    break
+  }catch(e){if(e.code!=='ENOENT')throw e}
 }
 function handWrite(user,body){
   const boss=staff(user),row=body.id===undefined?null:sql('SELECT * FROM hand_servers WHERE id=?').get(Number(body.id)||0);
   if(body.op==='add'){
     const line=(v,max,min)=>{check(plain(v??'',max,min)&&!(v??'').includes('\n'));return (v??'').trim()},[ip,port,...rest]=String(body.address).split(':');
     check(publicIp(ip)&&/^\d{1,5}$/.test(port||'')&&Number(port)>0&&Number(port)<65536&&String(Number(port))===port&&!rest.length);
-    const name=line(body.name,60,3),app=line(body.app,40,0),about=line(body.about,200,0),link=boss?line(body.link,200,0):'';check(!link||safeLink(link,200)&&/^https:/.test(link));
+    const game=body.game??'gta6';check(directoryGames.has(game));const name=line(body.name,60,3),app=game==='gta6'?line(body.app,40,0):game,about=line(body.about,200,0),link=boss?line(body.link,200,0):'';check(!link||safeLink(link,200)&&/^https:/.test(link));
+    check(!nativeHand({game,app}));
     check(!sql('SELECT 1 FROM hand_servers WHERE address=?').get(ip+':'+port),409);
-    check(boss||sql('SELECT count(*) AS n FROM hand_servers WHERE uid=?').get(user.id).n<3,409);limit('handserver'+user.id,10,3600000);
-    sql('INSERT INTO hand_servers(uid,name,address,app,about,link,ok,ts) VALUES(?,?,?,?,?,?,?,?)').run(user.id,name,ip+':'+port,app,about,link,Number(boss),Date.now());
+    check(boss||sql('SELECT game,app FROM hand_servers WHERE uid=?').all(user.id).filter(r=>!nativeHand(r)).length<3,409);limit('handserver'+user.id,10,3600000);
+    sql('INSERT INTO hand_servers(uid,name,address,app,about,link,ok,ts,game) VALUES(?,?,?,?,?,?,?,?,?)').run(user.id,name,ip+':'+port,app,about,link,Number(boss),Date.now(),game);
     if(!boss)note(user,'Serveur proposé',name+' · '+ip+':'+port);return {ok:boss};
   }
   check(row,404);
-  if(body.op==='accept'){check(boss,403);sql('UPDATE hand_servers SET ok=1 WHERE id=?').run(row.id);note(user,'Serveur accepté',row.name);return {}}
+  if(body.op==='accept'){check(boss,403);check(!nativeHand(row));sql('UPDATE hand_servers SET ok=1 WHERE id=?').run(row.id);note(user,'Serveur accepté',row.name);return {}}
   check(body.op==='remove'&&(boss||row.uid===user.id),403);sql('DELETE FROM hand_servers WHERE id=?').run(row.id);if(row.uid!==user.id)note(user,'Serveur retiré',row.name);return {};
 }
 // The servers of the VIMP team, told apart from the players' own by their address, never by their name. The first time, the ones there now.
@@ -621,7 +634,7 @@ function panelWrite(user,body){
 const achievementList=[['first','servers',1,10],['explorer','servers',10,50],['globetrotter','servers',25,150],['regular','joins',50,100],
   ['started','minutes',60,20],['veteran','minutes',600,100],['legend','minutes',6000,300],['linked','linked',1,20],
   // The benchmark's (28/12/2026): done once, then a rank each; the best score, from the launcher or published here.
-  ['bench','benched',1,20],['rankd','bench',15000,15],['rankc','bench',22500,25],['rankb','bench',30000,40],['ranka','bench',37500,60],['ranks','bench',45000,90],['ranksp','bench',48000,120],
+  ['bench','benched',1,20],['rankd','bench',15000,15],['rankc','bench',22500,25],['rankb','bench',30000,40],['ranka','bench',37500,60],['ranks','bench',45000,90],['ranksp','bench',50000,120],
   // Story Mode with VI-Engine (29/12/2026), from the launcher too: the minutes, a mod, a trainer.
   ['solo1','solo',60,20],['solo10','solo',600,60],['solo50','solo',3000,150],['modder','modded',1,20],['cheater','trainer',1,10]];
 // VIceLink's own (28/12/2026): what is said and shared here, a thousand too. Counted by this server (chat_stats), so a
@@ -689,7 +702,9 @@ function achievements(uid,own){
   const told=sql('SELECT servers,joins,minutes,bench,solo,modded,trainer FROM play_stats WHERE uid=?').get(uid)||{servers:0,joins:0,minutes:0,bench:-1,solo:0,modded:0,trainer:0};
   const bench=Math.max(told.bench??-1,sql('SELECT score FROM benches WHERE uid=?').get(uid)?.score??-1,sql('SELECT 1 FROM benches_day WHERE uid=?').get(uid)?0:-1);
   const seen=sql('SELECT count(*) AS servers,coalesce(sum(joins),0) AS joins FROM visited WHERE uid=?').get(uid);
-  const have={...told,servers:Math.max(told.servers,seen.servers),joins:Math.max(told.joins,seen.joins),linked:1,benched:bench>=0?1:0,bench:Math.max(0,bench)};
+  const have={...told,servers:Math.max(told.servers,seen.servers),joins:Math.max(told.joins,seen.joins),linked:1,
+    // The time VIceLink saw in Story Mode counts too: the profile and the achievements say the same (30/12/2026).
+    solo:Math.max(told.solo,Math.floor((sql("SELECT ms FROM game_time WHERE uid=? AND game='solo'").get(uid)?.ms||0)/60000)),benched:bench>=0?1:0,bench:Math.max(0,bench)};
   // Visitors only learn which badges are unlocked, not the numbers behind them.
   // Story Mode's are shown once a launcher that counts them (1.4.5 r2) has spoken.
   const solo=have.solo||have.modded||have.trainer;
@@ -707,10 +722,10 @@ function scoreOf(uid){
 }
 // A benchmark somebody publishes: the file the launcher writes after the benchmark (launcher.cpp, BenchFile). It comes from
 // the player's PC, so the figures must agree with each other and the score is worked out here, but it proves nothing.
-const benchRank=n=>n>=48000?'S+':n>=45000?'S':n>=37500?'A':n>=30000?'B':n>=22500?'C':n>=15000?'D':'E';
+const benchRank=n=>n>=50000?'S+':n>=45000?'S':n>=37500?'A':n>=30000?'B':n>=22500?'C':n>=15000?'D':'E';
 // The average gives the rank: 60 FPS (2K shown in 4K) is S+, 35 S, 25 A, 20 B, 15 C, 10 D. S+ starts at 48,000 points, S at 45,000; from
 // there the 1 % low counts too, for 500 at most (60 FPS). The same in the launcher (BenchPoints) and in the game (visp_bench.rs).
-export function benchScore(avg,low){const a=Math.min(900,Math.round(avg*10)),b=Math.min(600,Math.round(low*10)),calm=Math.floor(b*5/6);return a>=600?48000+(a-600)*5+calm:a>=350?45000+(a-350)*10+calm:a>=250?37500+(a-250)*75:a*150}
+export function benchScore(avg,low){const a=Math.min(900,Math.round(avg*10)),b=Math.min(600,Math.round(low*10)),calm=Math.floor(b*5/6);return a>=600?50000:a>=350?45000+(a-350)*18+calm:a>=250?37500+(a-250)*75:a*150}
 function benchData(f){
   check(f&&typeof f==='object'&&f.format==='vi-engine-benchmark'&&f.version===1&&f.pc&&f.results&&typeof f.pc==='object'&&typeof f.results==='object',415);
   const text=(v,max)=>{check(typeof v==='string'&&v.length<=max&&plain(v,max)&&!v.includes('\n'),415);return v.trim()};
@@ -881,7 +896,7 @@ const clubs=new Map();
 function clubOf(id){
   let club=clubs.get(id);
   if(!club){
-    const row=sql(`SELECT id,owner,name,about,kind,public,barred,invites,color,code,ts,icon IS NOT NULL AS icon,CASE WHEN banner IS NULL THEN 0 WHEN bannermime GLOB 'video/*' THEN 2 ELSE 1 END AS banner,version,lobby,brief,welcome,theme,last,archived,asked,adult,flags FROM clubs WHERE id=?`).get(id);
+    const row=sql(`SELECT id,owner,name,about,kind,public,barred,invites,color,code,ts,icon IS NOT NULL AS icon,CASE WHEN banner IS NULL THEN 0 WHEN bannermime GLOB 'video/*' THEN 2 ELSE 1 END AS banner,version,lobby,brief,welcome,theme,last,archived,asked,adult,flags,game FROM clubs WHERE id=?`).get(id);
     if(!row)return null;
     club={...row,rooms:sql('SELECT id,name,cap,lock,grp,only_for,forum,about,emoji,color,slow,perms FROM club_rooms WHERE club=? ORDER BY pos,rowid').all(id).map(({only_for,perms,...r})=>({...r,perms:JSON.parse(perms||'{}'),only:JSON.parse(only_for||'[]'),club:id})),
       groups:sql('SELECT id,name FROM club_groups WHERE club=? ORDER BY pos,id').all(id),
@@ -911,7 +926,7 @@ const clubAbove=(user,club,uid)=>{const target=club.members.get(uid);return club
 const myClubs=user=>user?sql('SELECT club FROM club_members WHERE uid=? ORDER BY ts,club').all(user.id).map(r=>clubOf(r.club)).filter(Boolean):[];
 // Counted again after three seconds at the earliest.
 const clubOnline=club=>{if(!(Date.now()-club.counted<3000)){club.counted=Date.now();club.here=0;for(const uid of club.members.size<shown.size?club.members.keys():shown.keys())if(club.members.has(uid)&&shown.has(uid))club.here++}return club.here};
-const clubCard=(club,user)=>({...club.adult?{adult:true}:{},...club.flags?{flags:club.flags.split(',')}:{},id:club.id,name:club.name,about:club.about,kind:club.kind,public:!!club.public,color:club.color,icon:!!club.icon,banner:club.banner===2?'video':!!club.banner,version:club.version,
+const clubCard=(club,user)=>({game:club.game,...club.adult?{adult:true}:{},...club.flags?{flags:club.flags.split(',')}:{},id:club.id,name:club.name,about:club.about,kind:club.kind,public:!!club.public,color:club.color,icon:!!club.icon,banner:club.banner===2?'video':!!club.banner,version:club.version,
   members:club.members.size,online:clubOnline(club),joined:!!clubRole(user,club.id)});
 // What a community has planned: from three hours after it began it is over. A voice room that somebody may not see is not named.
 const eventLength=10800000;
@@ -928,12 +943,12 @@ function eventsDue(){
 }
 const mayInvite=(user,club)=>clubCan(user,club.id,'invite')||!!clubRole(user,club.id)&&(!!club.public||!!club.invites);
 const clubWelcome=club=>{try{return JSON.parse(club.welcome||'null')}catch{return null}};
-function clubView(user){
-  return myClubs(user).map(club=>{
+function clubView(user,managed=null){
+  return (managed?[managed]:myClubs(user)).map(club=>{
     // A lobby has nothing to arrange: its icon and its background, and that is all (Ela, 29/12).
-    const role=clubRole(user,club.id),rights=clubRights.filter(x=>clubCan(user,club.id,x)&&!(club.brief&&['rooms','announce'].includes(x))),arrange=rights.includes('rooms');
+    const role=managed?'owner':clubRole(user,club.id),rights=clubRights.filter(x=>(managed||clubCan(user,club.id,x))&&!(club.brief&&['rooms','announce'].includes(x))),arrange=rights.includes('rooms');
     return {...clubCard(club,user),role,can:rights,lobby:club.lobby,brief:!!club.brief,...club.brief?{owner:sql('SELECT name FROM users WHERE id=?').get(club.owner)?.name||''}:{},...club.archived?{archived:club.archived,asked:!!club.asked}:{},theme:club.theme?JSON.parse(club.theme):null,...rights.includes('rooms')?{welcome:clubWelcome(club)}:{},emojis:club.emojis,events:clubEvents(user,club),roles:club.roles,groups:club.groups,invites:!!club.invites,code:mayInvite(user,club)?club.code:null,
-      rooms:club.rooms.filter(r=>clubOpen(user,r)).map(({id,name,cap,lock,grp,only,forum,about,emoji,color,slow,perms})=>({may:Object.fromEntries(roomRights[roomKind({cap,forum})].filter(k=>!roomMay(user,id,k)).map(k=>[k,false])),...(arrange?{perms}:{}),id,name,cap,lock:!!lock,group:grp,forum:!!forum,about,emoji,color,slow,only:only.length?arrange?only:[]:null}))};
+      rooms:club.rooms.filter(r=>managed||clubOpen(user,r)).map(({id,name,cap,lock,grp,only,forum,about,emoji,color,slow,perms})=>({may:Object.fromEntries(roomRights[roomKind({cap,forum})].filter(k=>!roomMay(user,id,k)).map(k=>[k,false])),...(arrange?{perms}:{}),id,name,cap,lock:!!lock,group:grp,forum:!!forum,about,emoji,color,slow,only:only.length?arrange?only:[]:null}))};
   });
 }
 function tellClub(club){
@@ -1060,6 +1075,7 @@ function clubFields(user,body,old){
   if(out.adult??old?.adult)out.lobby=0;
   if(body.kind!==undefined||!old){check(clubKinds.includes(body.kind));out.kind=body.kind}
   if(body.color!==undefined||!old){check(/^#[0-9a-f]{6}$/.test(body.color));out.color=body.color}
+  if(body.game!==undefined){check(directoryGames.has(body.game)||body.game==='global');out.game=body.game}
   if(body.flags!==undefined){check(Array.isArray(body.flags)&&body.flags.length<=3&&new Set(body.flags).size===body.flags.length&&body.flags.every(f=>clubFlags.has(f)));out.flags=body.flags.join(',')}
   for(const [key,max] of [['icon',2097152],['banner',2097152]])if(body[key]!==undefined){
     const pic=body[key]===null?null:key==='banner'?pictureOf(user,body[key],max):imageData(body[key],max);out[key]=pic?.bytes||null;out[key+'mime']=pic?.mime||null;
@@ -1070,20 +1086,23 @@ function clubRead(user,params){
   if(params.has('invite')){
     const found=findInvite(params.get('invite'));check(found,404);
     const owner=sql('SELECT name FROM users WHERE id=?').get(found.club.owner);
-    return {...clubCard(found.club,user),owner:owner?.name||'',code:readCode(params.get('invite'))};
+    return {...clubCard(found.club,user),brief:!!found.club.brief,owner:owner?.name||'',code:readCode(params.get('invite'))};
   }
-  const club=clubOf(Number(params.get('id'))||0);check(club&&clubRole(user,club.id),404);
+  const managed=params.get('manage')==='1';
+  if(managed)check(user?.role==='admin',403);
+  const club=clubOf(Number(params.get('id'))||0);check(club&&(managed||clubRole(user,club.id)),404);
   const out={id:club.id,members:sql("SELECT m.uid AS id,u.name,m.role FROM club_members m JOIN users u ON u.id=m.uid WHERE m.club=? AND u.role!='banned' ORDER BY u.name COLLATE NOCASE").all(club.id)};
-  if(clubCan(user,club.id,'invite'))out.list=sql('SELECT i.code,i.expires,i.most,i.used,u.name FROM club_invites i JOIN users u ON u.id=i.uid WHERE i.club=? AND (i.expires IS NULL OR i.expires>?) ORDER BY i.ts DESC').all(club.id,Date.now());
-  if(clubCan(user,club.id,'moderate'))out.bans=sql('SELECT b.uid AS id,u.name FROM club_bans b JOIN users u ON u.id=b.uid WHERE b.club=? ORDER BY u.name COLLATE NOCASE').all(club.id);
+  if(managed)out.settings=clubView(user,club)[0];
+  if(managed||clubCan(user,club.id,'invite'))out.list=sql('SELECT i.code,i.expires,i.most,i.used,u.name FROM club_invites i JOIN users u ON u.id=i.uid WHERE i.club=? AND (i.expires IS NULL OR i.expires>?) ORDER BY i.ts DESC').all(club.id,Date.now());
+  if(managed||clubCan(user,club.id,'moderate'))out.bans=sql('SELECT b.uid AS id,u.name FROM club_bans b JOIN users u ON u.id=b.uid WHERE b.club=? ORDER BY u.name COLLATE NOCASE').all(club.id);
   return out;
 }
 function clubList(user,params){
   const q=(params.get('q')||'').trim().slice(0,40),kind=params.get('kind')||'',flag=params.get('flag')||'',from=Number(params.get('from')||0),all=params.get('all')==='1';
   check((!kind||clubKinds.includes(kind))&&(!flag||clubFlags.has(flag))&&Number.isSafeInteger(from)&&from>=0);
   check(!all||user?.role==='admin',403);
-  const rows=sql(`SELECT c.id,(SELECT count(*) FROM club_members m WHERE m.club=c.id) AS n FROM clubs c WHERE (c.public=1 AND c.adult=0 AND c.archived=0 OR ?) AND c.brief=0 AND (?='' OR c.kind=?) AND (?='' OR instr(','||c.flags||',',','||?||',')>0) AND (?='' OR instr(lower(c.name||' '||c.about),lower(?))>0)
-    ORDER BY ${all?'c.asked>0 DESC,':''}${params.get('sort')==='new'?'c.id DESC':'n DESC,c.id'} LIMIT 25 OFFSET ?`).all(Number(all),kind,kind,flag,flag,q,q,from);
+  const rows=sql(`SELECT c.id,(SELECT count(*) FROM club_members m WHERE m.club=c.id) AS n FROM clubs c WHERE (c.public=1 AND c.adult=0 AND c.archived=0 OR ?) AND c.brief=0 AND (?='' OR c.game=?) AND (?='' OR c.kind=?) AND (?='' OR instr(','||c.flags||',',','||?||',')>0) AND (?='' OR instr(lower(c.name||' '||c.about),lower(?))>0)
+    ORDER BY ${all?'c.asked>0 DESC,':''}${params.get('sort')==='new'?'c.id DESC':'n DESC,c.id'} LIMIT 25 OFFSET ?`).all(Number(all),params.get('game')||'',params.get('game')||'',kind,kind,flag,flag,q,q,from);
   const list=rows.slice(0,24).map(r=>{
     const club=clubOf(r.id),card=clubCard(club,user);
     if(all){
@@ -1093,7 +1112,7 @@ function clubList(user,params){
     return card;
   });
   // Pinned first: the official community, on the first page, unless something else is looked for.
-  const own=settings().homeCard,pinned=!from&&(!kind||kind===own?.kind)&&(!flag||!!own?.flags.includes(flag))&&(!q||'vicelink'.includes(q.toLowerCase()));
+  const own=settings().homeCard,pinned=!from&&(!params.get("game")||params.get("game")===(own?.game||"global"))&&(!kind||kind===own?.kind)&&(!flag||!!own?.flags.includes(flag))&&(!q||'vicelink'.includes(q.toLowerCase()));
   // The flags that communities of this page really have, for its filter.
   const flags=from?undefined:[...new Set(sql("SELECT DISTINCT flags FROM clubs WHERE flags<>'' AND public=1 AND adult=0 AND archived=0 AND brief=0").all().flatMap(r=>r.flags.split(',')).concat(own?.flags||[]))];
   return {list,flags,more:rows.length>24,...pinned?{home:{...homeCard(),joined:!!user&&inHome(user)}}:{}};
@@ -1112,8 +1131,8 @@ function clubWrite(user,body){
     const f=clubFields(user,body,null),names=Array.isArray(body.rooms)?body.rooms:[];
     limit('clubs'+user.id,6,3600000);
     check(names.length===(body.brief?2:3)&&[...names,body.group,body.mod].every(n=>plain(n,32,1)&&!n.includes('\n')));
-    const id=Number(sql('INSERT INTO clubs(owner,name,about,kind,public,invites,color,code,ts,icon,iconmime,banner,bannermime,lobby,brief,last,adult,flags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(user.id,f.name,f.about,f.kind,f.public,f.invites,f.color,clubCode(),now,f.icon||null,f.iconmime||null,f.banner||null,f.bannermime||null,f.public?0:f.lobby||0,Number(!!body.brief),now,f.adult||0,f.flags||'').lastInsertRowid);
+    const id=Number(sql('INSERT INTO clubs(owner,name,about,kind,public,invites,color,code,ts,icon,iconmime,banner,bannermime,lobby,brief,last,adult,flags,game) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(user.id,f.name,f.about,f.kind,f.public,f.invites,f.color,clubCode(),now,f.icon||null,f.iconmime||null,f.banner||null,f.bannermime||null,f.public?0:f.lobby||0,Number(!!body.brief),now,f.adult||0,f.flags||'',f.game||'global').lastInsertRowid);
     sql("INSERT INTO club_members VALUES(?,?,'owner',?)").run(id,user.id,now);
     const group=Number(sql('INSERT INTO club_groups(club,name,pos) VALUES(?,?,0)').run(id,body.group.trim()).lastInsertRowid);
     sql('INSERT INTO club_roles(club,name,color,rights,pos) VALUES(?,?,?,?,0)').run(id,body.mod.trim(),'#2de2ff','["moderate","invite","announce"]');
@@ -1137,7 +1156,9 @@ function clubWrite(user,body){
     tellMember(club,user.id);return {id:club.id,room:firstRoom(user,club.id)};
   }
   const club=clubOf(Number(body.id)||0);check(club,404);
-  const role=clubRole(user,club.id),lead=role==='owner',site=user.role==='admin',right=name=>check(clubCan(user,club.id,name),403);
+  const site=user.role==='admin',managed=body.manage===true;
+  if(managed)check(site,403);
+  const role=clubRole(user,club.id),lead=role==='owner'||managed,right=name=>check(managed||clubCan(user,club.id,name),403);
   check(role||site||op==='report'&&mayEnter(user,club),404);
   const set=(q,...a)=>sql(q).run(...a);
   if(op==='report'){
@@ -1170,15 +1191,16 @@ function clubWrite(user,body){
     check(sql('DELETE FROM club_emojis WHERE club=? AND key=?').run(club.id,String(body.key)).changes,404);
     if(!role)note(user,'Emoji de communauté supprimé',club.name);tellClub(club);return {};
   }
-  check(role,404);
+  check(role||managed,404);
   if(op==='leave'){
+    check(role,403);
     if(club.brief){for(const p of [...peers.values()])if(p.user.id===user.id&&clubIdOf(p.room)===club.id)peers.delete(p.id);lobbyOut(user.id,club.id);presence();return {}}
     check(!lead,409);outOfClub(club,user.id);tellMember(club,user.id);presence();return {};
   }
   check(!club.archived,423);
   if(club.brief)check(['edit','invite','dropInvite','newCode','kick','ban','unban','remove'].includes(op)&&(op!=='edit'||Object.keys(body).every(k=>['op','id','icon','banner','lobby'].includes(k))),403);
   if(op==='invite'){
-    check(mayInvite(user,club),403);limit('clubinvite'+user.id,20);
+    check(managed||mayInvite(user,club),403);limit('clubinvite'+user.id,20);
     const {hours=null,most=null}=body;
     check((hours===null||[1,24,168,720].includes(hours))&&(most===null||[1,5,10,25,100].includes(most)));
     set('DELETE FROM club_invites WHERE club=? AND (expires<=? OR used>=most)',club.id,now);
@@ -1281,7 +1303,7 @@ function clubWrite(user,body){
     layout(order,voice);
   }else if(op==='move'){
     // One channel, voice room or category. A moderator may do this, and nothing else about the channels.
-    check(clubCan(user,club.id,'moderate')||clubCan(user,club.id,'rooms'),403);
+    check(managed||clubCan(user,club.id,'moderate')||clubCan(user,club.id,'rooms'),403);
     const {kind,item,group,before}=body,key=g=>'c'+club.id+':'+g.id,zones=club.groups.map(g=>({id:key(g),group:g.id})),list=[...club.rooms];
     if(kind==='zone'){
       const zone=zones.find(z=>z.id===item);check(zone,404);zones.splice(zones.indexOf(zone),1);placeIn(zones,zone,before,()=>true);
@@ -1321,7 +1343,7 @@ function clubWrite(user,body){
       check(lead,403);check(body.role==='member'||club.roles.some(r=>r.id===body.role));
       set('UPDATE club_members SET role=? WHERE club=? AND uid=?',body.role,club.id,uid);
     }else if(op==='transfer'){
-      check(lead,403);
+      check(role==='owner',403);
       set('UPDATE clubs SET owner=? WHERE id=?',uid,club.id);
       set("UPDATE club_members SET role='owner' WHERE club=? AND uid=?",club.id,uid);
       set('UPDATE club_members SET role=? WHERE club=? AND uid=?',club.roles.find(r=>r.rights.includes('moderate'))?.id||'member',club.id,user.id);
@@ -1439,7 +1461,7 @@ function clipRoom(size){
 const CLIP=62914560;   // a film of a member, for the clips only: 60 MB, 6 a day, 400 MB in all
 const isFilm=mime=>!!mime?.startsWith('video/');
 let dmFilesKept;const dmFiles=()=>dmFilesKept??=(db(),dmShelf({sql,folder:process.env.VIMP_VISOCIAL_DATA||'data',check,limit}));
-const shelf=()=>shelfKept??=(db(),modShelf({sql,folder:process.env.VIMP_VISOCIAL_DATA||'data',check,limit,plain,imageData,staff,note,
+const shelf=()=>shelfKept??=(db(),modShelf({sql,directoryGames,folder:process.env.VIMP_VISOCIAL_DATA||'data',check,limit,plain,imageData,staff,note,
   tell(uid){for(const s of streams)if(s.user.id===uid||staff(s.user))emit(s,'mods',modNews(s.user))}}));
 const modNews=user=>({waiting:staff(user)?shelf().waiting():0,news:shelf().news(user.id)});
 const roomToken=()=>randomBytes(4).toString('hex');
@@ -1534,6 +1556,8 @@ function db(){
     const roomColumns=conn.prepare('PRAGMA table_info(club_rooms)').all();
     for(const [name,type] of [['forum','INTEGER DEFAULT 0'],['about',"TEXT DEFAULT ''"],['emoji',"TEXT DEFAULT ''"],['color',"TEXT DEFAULT ''"],['slow','INTEGER DEFAULT 0'],['perms',"TEXT DEFAULT '{}'"]])if(!roomColumns.some(c=>c.name===name))conn.exec(`ALTER TABLE club_rooms ADD COLUMN ${name} ${type}`);
     // Who sees a lobby in the list: 0 only who is in it, 1 its owner's friends, 2 everyone.
+    if(!conn.prepare('PRAGMA table_info(clubs)').all().some(c=>c.name==='game'))conn.exec("ALTER TABLE clubs ADD COLUMN game TEXT NOT NULL DEFAULT 'global'");
+    if(!conn.prepare('PRAGMA table_info(hand_servers)').all().some(c=>c.name==='game'))conn.exec("ALTER TABLE hand_servers ADD COLUMN game TEXT NOT NULL DEFAULT 'gta6'");
     if(!conn.prepare('PRAGMA table_info(clubs)').all().some(c=>c.name==='flags'))conn.exec("ALTER TABLE clubs ADD COLUMN flags TEXT NOT NULL DEFAULT ''");
     if(!conn.prepare('PRAGMA table_info(clubs)').all().some(c=>c.name==='adult'))conn.exec('ALTER TABLE clubs ADD COLUMN adult INTEGER NOT NULL DEFAULT 0');
     if(!conn.prepare('PRAGMA table_info(clubs)').all().some(c=>c.name==='lobby'))conn.exec('ALTER TABLE clubs ADD COLUMN lobby INTEGER DEFAULT 0');
@@ -2267,6 +2291,12 @@ export async function visocial(req,res,path){
     }
     if(get&&action==='site')return send(publicSite(user));
     if(get&&action==='state')return send({...user?{worth:Object.fromEntries(achievements(user.id,false).map(a=>[a.id,a.points]))}:{},...user?.role==='admin'?{welcome:settings().welcome||null,mapWaiting:mapWaiting(),clubsAsked:clubsAsked()}:{},snow:siteData().snow,theme:false,mods:user?modNews(user):null,friends:user?friendList(user.id):[],looks:allLooks(),panel:opensPanel(user)?panelRights(user):[],unread:user?unread(user):[],members:user?sql("SELECT name,role,EXISTS(SELECT 1 FROM home_members WHERE uid=id) AS home FROM users WHERE role!='banned' ORDER BY name COLLATE NOCASE").all():[],giphy:giphyKey,reactions,user:user?{...user,dm:lookOf(user.id).dm,invisible:lookOf(user.id).invisible,play:lookOf(user.id).play!==false,receipts:lookOf(user.id).receipts!==false,points:lookOf(user.id).points!==false,busy:!!lookOf(user.id).busy,stats:lookOf(user.id).stats!==false,ground:lookOf(user.id).ground||0,ui:lookOf(user.id).ui,order:lookOf(user.id).order||null,favs:lookOf(user.id).favs||null}:null,...view(user),...roster(user)});
+    if(get&&action==='reactionNames'){
+      const params=new URL(req.url,'http://localhost').searchParams,room=params.get('room'),id=Number(params.get('id'));
+      check(user&&sees(user,room)&&!roomFor(room).cap,403);
+      check(Number.isSafeInteger(id)&&id>0);
+      return send(sql('SELECT u.name FROM reactions r JOIN posts p ON p.id=r.post JOIN users u ON u.id=r.uid WHERE p.room=? AND r.post=? AND r.emoji=? ORDER BY u.name COLLATE NOCASE LIMIT 50').all(room,id,params.get('emoji')).map(x=>x.name))
+    }
     if(get&&action==='messages'){
       const params=new URL(req.url,'http://localhost').searchParams,room=params.get('room');
       check(sees(user,room)&&!roomFor(room).cap,403);
