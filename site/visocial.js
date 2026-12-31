@@ -3089,18 +3089,29 @@ async function wireMic(){
  const voice=node?rawSource.connect(node):rawSource;
  voice.connect(gate);voice.connect(cleanMic)
 }
-async function prepareMic(){
- try{rawMic=await captureMic(prefs.mic)}catch(e){
-   if(!prefs.mic||!['OverconstrainedError','NotFoundError'].includes(e.name))throw e;
-   prefs.mic='';rawMic=await captureMic('')
+// Why there is no microphone, in words that help (31/12/2026: one sentence stood for every failure).
+const micWhy=e=>({NotAllowedError:words('Le micro est bloqué. Autorise-le dans Windows : Paramètres > Confidentialité > Microphone, ou à côté de l’adresse dans ton navigateur.','The microphone is blocked. Allow it in Windows: Settings > Privacy > Microphone, or beside the address in your browser.','Das Mikrofon ist blockiert. Erlaube es in Windows: Einstellungen > Datenschutz > Mikrofon, oder neben der Adresse im Browser.','El micrófono está bloqueado. Permítelo en Windows: Configuración > Privacidad > Micrófono, o junto a la dirección en tu navegador.','Il microfono è bloccato. Consentilo in Windows: Impostazioni > Privacy > Microfono, o accanto all’indirizzo nel browser.','Микрофон заблокирован. Разреши его в Windows: Параметры > Конфиденциальность > Микрофон, или рядом с адресом в браузере.'),
+ NotFoundError:words('Aucun micro trouvé sur ce PC.','No microphone found on this PC.','Kein Mikrofon an diesem PC gefunden.','No se encontró ningún micrófono en este PC.','Nessun microfono trovato su questo PC.','На этом ПК микрофон не найден.'),
+ NotReadableError:words('Ton micro ne répond pas : il est peut-être pris par un autre programme, ou débranché.','Your microphone does not answer: another program may be using it, or it is unplugged.','Dein Mikrofon antwortet nicht: Vielleicht nutzt es ein anderes Programm, oder es ist nicht angeschlossen.','Tu micrófono no responde: quizá lo usa otro programa o está desconectado.','Il tuo microfono non risponde: forse lo usa un altro programma, o è scollegato.','Микрофон не отвечает: возможно, его занимает другая программа или он отключён.')})[e?.name]||words('Le micro ne marche pas','The microphone does not work','Das Mikrofon funktioniert nicht','El micrófono no funciona','Il microfono non funziona','Микрофон не работает')+(e?.name&&e.name!=='Error'?' ('+e.name+')':'')+'.';
+const micHear=()=>' '+words('Tu entends quand même les autres. Clique sur Micro pour réessayer.','You still hear the others. Click Microphone to try again.','Du hörst die anderen trotzdem. Klicke auf Mikrofon, um es erneut zu versuchen.','Aun así oyes a los demás. Haz clic en Micrófono para reintentar.','Senti comunque gli altri. Clicca su Microfono per riprovare.','Ты всё равно слышишь остальных. Нажми «Микрофон», чтобы попробовать снова.');
+async function openMic(){
+ try{return await captureMic(prefs.mic)}catch(e){
+   // The one that was chosen is gone or taken: the one of Windows.
+   if(!prefs.mic||e.name==='NotAllowedError')throw e;
+   const other=await captureMic('');prefs.mic='';return other
  }
+}
+// With "listen", a call goes on without a microphone: what is wrong is given back.
+async function prepareMic(listen=false){
+ let wrong;
+ try{if(!navigator.mediaDevices?.getUserMedia)throw Object.assign(Error(),{name:'NotAllowedError'});rawMic=await openMic()}catch(e){if(!listen||!audioMeter)throw e;wrong=e}
  if(!audioMeter){rawMic.getTracks().forEach(x=>x.stop());throw Error()}
  await audioMeter.audioWorklet.addModule('/voice-gate.js?v=2');
  gate=new AudioWorkletNode(audioMeter,'vi-gate',{outputChannelCount:[1]});
  gate.port.postMessage(prefs.level);
  const out=audioMeter.createMediaStreamDestination();
  cleanMic=audioMeter.createMediaStreamDestination();
- gate.connect(out);await wireMic();stream=out.stream
+ gate.connect(out);if(rawMic)await wireMic();stream=out.stream;if(wrong)stream.getAudioTracks()[0].enabled=false;return wrong
 }
 $('audio-settings').onclick=()=>settingsPanel('voice');
 function monitor(id,media){
@@ -3690,8 +3701,8 @@ async function join(target,again=false){
  try{
   await leave();
   try{audioMeter=new AudioContext('mozInnerScreenX' in window?{}:{sampleRate:48000});audioMeter.resume().catch(()=>{})}catch{}
-  try{await prepareMic()}
-  catch{await leave(false);return notify('Autorise le microphone sur HTTPS.')}
+  let wrong;try{wrong=await prepareMic(true)}
+  catch(e){await leave(false);return notify(micWhy(e))}
   const result=await api('join',{peer,room:target});
   if(!stream||!peer)return;
   if(audioMeter.setSinkId&&prefs.output)await audioMeter.setSinkId(prefs.output).catch(()=>{});
@@ -3700,10 +3711,18 @@ async function join(target,again=false){
   if(!mayIn('speak',target)){for(const x of stream.getAudioTracks())x.enabled=false;for(const x of rawMic?.getAudioTracks()||[])x.enabled=false;notify(words('Ici, tu peux écouter mais pas parler.','Here you can listen but not speak.','Hier kannst du zuhören, aber nicht sprechen.','Aquí puedes escuchar pero no hablar.','Qui puoi ascoltare ma non parlare.','Здесь можно слушать, но не говорить.'))}
   roomPeers=new Set((result.voice||state.voice).filter(v=>v.room===joined&&v.id!==peer).map(v=>v.id));
   keepCall();joinChime();monitor(peer,cleanMic.stream);tick=setInterval(showLevels,65);joining=false;controls();
+  if(wrong){notify(micWhy(wrong)+micHear());api('mute',{peer,muted:true}).catch(()=>{})}
   await syncPeers();for(const data of pending.splice(0))await signal(data)
  }catch(e){await leave();throw e}finally{joining=false}
 }
-$('mic').onclick=()=>{if(joined&&!mayIn('speak',joined))return notify(words('Ici, tu peux écouter mais pas parler.','Here you can listen but not speak.','Hier kannst du zuhören, aber nicht sprechen.','Aquí puedes escuchar pero no hablar.','Qui puoi ascoltare ma non parlare.','Здесь можно слушать, но не говорить.'));const track=stream.getAudioTracks()[0];track.enabled=!track.enabled;rawMic.getAudioTracks()[0].enabled=track.enabled;muteChime(track.enabled);controls();api('mute',{peer,muted:!track.enabled})};
+// In a call that began without a microphone: it is asked for again.
+async function lateMic(){
+ const call=joined;let mic;
+ try{mic=await openMic()}catch(e){return notify(micWhy(e)+micHear())}
+ if(call!==joined||!gate||rawMic)return mic.getTracks().forEach(x=>x.stop());
+ rawMic=mic;await wireMic();stream.getAudioTracks()[0].enabled=true;muteChime(true);controls();api('mute',{peer,muted:false}).catch(()=>{})
+}
+$('mic').onclick=()=>{if(joined&&!mayIn('speak',joined))return notify(words('Ici, tu peux écouter mais pas parler.','Here you can listen but not speak.','Hier kannst du zuhören, aber nicht sprechen.','Aquí puedes escuchar pero no hablar.','Qui puoi ascoltare ma non parlare.','Здесь можно слушать, но не говорить.'));if(!stream)return;if(!rawMic)return lateMic();const track=stream.getAudioTracks()[0];track.enabled=!track.enabled;rawMic.getAudioTracks()[0].enabled=track.enabled;muteChime(track.enabled);controls();api('mute',{peer,muted:!track.enabled})};
 $('sound').onclick=()=>{
  const blocked=audioMeter?.state==='suspended'||[...peers.values()].some(p=>p.blocked);
  silent=blocked?false:!silent;
@@ -3835,7 +3854,7 @@ async function testMic(){
    if(audioMeter?.setSinkId&&prefs.output)await audioMeter.setSinkId(prefs.output).catch(()=>{});
    await prepareMic();if(!testing)return leave(false);
    gate.connect(audioMeter.destination);monitor(peer,cleanMic.stream);clearInterval(tick);tick=setInterval(showLevels,65)
- }catch{stopTest();notify('Autorise le microphone sur HTTPS.')}
+ }catch(e){stopTest();notify(micWhy(e))}
 }
 async function useMic(source,noise){
  const before={...prefs};Object.assign(prefs,{mic:source,noise});
@@ -3846,7 +3865,7 @@ async function useMic(source,noise){
    rawMic=next;await wireMic();current.getTracks().forEach(x=>x.stop());
    if(noise&&!denoiser)notify(words('Réduction de bruit indisponible sur ce navigateur','Noise reduction unavailable in this browser','Rauschunterdrückung in diesem Browser nicht verfügbar','Reducción de ruido no disponible en este navegador','Riduzione del rumore non disponibile in questo browser','Шумоподавление недоступно в этом браузере'))
  }catch(e){Object.assign(prefs,before);throw e}
- keep('vi-mic',source);keep('vi-noise',noise?'on':'off')
+ keep('vi-mic',source);keep('vi-noise',noise?'on':'off');if(joined&&!rawMic)await lateMic()
 }
 async function useOutput(target){
  const audio=[...Array.from(peers.values(),p=>p.audio),...document.querySelectorAll('#screens video')];
