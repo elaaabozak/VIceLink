@@ -4517,8 +4517,8 @@ async function copyPicture(src){
 }
 const messageAddress=id=>location.origin+'/visocial#'+room+(topic?'/'+topic:'')+'/m'+id;
 const roleOfName=name=>(state.members||[]).find(x=>x.name===name)?.role;
-// The page only hides what would be refused; the site decides (visocial.mjs, overVoice).
-const looksAfter=(id,name)=>{const c=id&&myClub(id);return ordinary()&&(c?c.can.includes('moderate'):!id&&state.moderate&&(state.user.role==='admin'||!['admin','moderator'].includes(roleOfName(name))))};
+// Also outside the admin mode, which every start of the app turns off: this menu is seen by nobody else. The page only hides what would be refused; the site decides (visocial.mjs, overVoice).
+const looksAfter=(id,name)=>{const c=id&&myClub(id);return !!state?.user&&(c?c.can.includes('moderate'):!id&&state.moderate&&(state.user.role==='admin'||!['admin','moderator'].includes(roleOfName(name))))};
 function staffRows(name,call){
  const sure=(text,run)=>()=>{if(confirm(text+' · '+name+' ?'))return run()},voice=op=>api('voiceStaff',{to:call.id,op}),id=place&&!exploring?place:0,rows=[],away=[];
  if(call&&!callWith(call.room)&&looksAfter(clubIn(call.room),name)){
